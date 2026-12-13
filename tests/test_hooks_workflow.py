@@ -1,0 +1,958 @@
+"""Regression tests for workflow start template, post-commit timeout, and post-merge hook."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+SOURCE_DIR = Path(__file__).resolve().parents[1] / "skills/setup-canvas-trace/assets/canvas-trace"
+HOOKS_DIR = SOURCE_DIR / "hooks"
+WORKFLOW_DOC = SOURCE_DIR / "WORKFLOW.md"
+
+sys.path.insert(0, str(HOOKS_DIR))
+import canonical_commit  # noqa: E402
+import canonical_review  # noqa: E402
+import cli_chatgpt  # noqa: E402
+import cli_gemini  # noqa: E402
+import post_commit  # noqa: E402
+import pre_commit  # noqa: E402
+import pre_push  # noqa: E402
+
+
+def extract_canvas_template() -> str:
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    match = re.search(r"```markdown\n(---\ntype: Work Canvas.*?)```", text, re.DOTALL)
+    assert match is not None, "WORKFLOW.md must include a Work Canvas markdown template"
+    return match.group(1)
+
+
+def init_repo_with_bare(base: Path) -> tuple[Path, Path]:
+    bare = base / "remote.git"
+    work = base / "work"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(bare)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "-b", "main", str(work)], check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=work, check=True)
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=work, check=True)
+    subprocess.run(["git", "remote", "add", "origin", str(bare)], cwd=work, check=True)
+    (work / "README.md").write_text("# Demo\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=work, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=work, check=True, capture_output=True)
+    subprocess.run(["git", "push", "-u", "origin", "main"], cwd=work, check=True, capture_output=True)
+    return work, bare
+
+
+def install_bundled_hooks(work: Path) -> Path:
+    dest = work / "canvas-trace" / "hooks"
+    shutil.copytree(HOOKS_DIR, dest)
+    for name in ("pre-commit", "post-commit", "post-merge", "pre-push"):
+        (dest / name).chmod(0o755)
+    subprocess.run(["git", "config", "--local", "core.hooksPath", "canvas-trace/hooks"], cwd=work, check=True)
+    return dest
+
+
+def create_mock_review_clis(bin_dir: Path, log_file: Path, *, review_mode: str = "no_update") -> dict[str, str]:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    script = f"""#!/usr/bin/env python3
+import pathlib, sys
+cli = pathlib.Path(sys.argv[0]).name
+prompt = sys.argv[1].removeprefix("--print=") if cli == "agy" else sys.stdin.read()
+if cli == "agy":
+    assert sys.argv[1].startswith("--print=")
+with pathlib.Path({str(log_file)!r}).open("a", encoding="utf-8") as log:
+    log.write(prompt.splitlines()[0] + "\\n")
+if "코드·캔버스·정본의 일치 여부를 읽기 전용으로 검증해." in prompt:
+    assert cli == "codex"
+    print("PASS")
+    print("검증 통과")
+    sys.exit(0)
+assert cli == "agy"
+mode = {review_mode!r}
+if mode == "no_update":
+    print("NO_UPDATE")
+    print("정본 갱신이 필요하지 않습니다.")
+    sys.exit(0)
+if mode == "fail":
+    print("INCONCLUSIVE")
+    print("근거가 부족해 검토에 실패했습니다.")
+    sys.exit(0)
+sys.exit(1)
+"""
+    for name in ("agy", "codex"):
+        executable = bin_dir / name
+        executable.write_text(script, encoding="utf-8")
+        executable.chmod(0o755)
+    env = os.environ.copy()
+    env.pop("CANVAS_TRACE_PRE_PUSH_REVIEWER", None)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    return env
+
+
+class WorkflowHooksRegressionTests(unittest.TestCase):
+    def test_cli_gemini_builds_print_command_with_git_read_permissions(self) -> None:
+        prompt = "Compare A and C.\nReturn PASS."
+        command = cli_gemini.build_command(prompt, timeout=60.5)
+        self.assertEqual(command[:7], [
+            "agy", f"--print={prompt}", "--disable-slash-commands",
+            "--output-format", "text", "--sandbox", "--settings",
+        ])
+        self.assertEqual(json.loads(command[7]), {"permissions": {"allow": [
+            "command(git show *)", "command(git diff *)", "command(git log *)",
+            "command(git ls-tree *)", "command(git rev-parse *)", "command(git cat-file *)",
+            "command(git status *)",
+        ]}})
+        self.assertEqual(command[8:], ["--print-timeout", "60s"])
+        self.assertEqual(cli_gemini.build_command(prompt), command[:8])
+
+    def test_cli_gemini_rejects_empty_output_after_successful_exit(self) -> None:
+        command = cli_gemini.build_command("Check this", timeout=60)
+        for stderr in ("", "permission denied"):
+            with self.subTest(stderr=stderr):
+                result = subprocess.CompletedProcess(command, 0, stdout=" \n", stderr=stderr)
+                with patch.object(cli_gemini.subprocess, "run", return_value=result) as run:
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        cli_gemini.run_prompt("Check this", timeout=60, cwd=SOURCE_DIR)
+                run.assert_called_once_with(
+                    command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    timeout=60, cwd=SOURCE_DIR, check=True,
+                )
+                self.assertEqual(caught.exception.returncode, 1)
+                self.assertEqual(caught.exception.cmd, command)
+                self.assertEqual(caught.exception.output, result.stdout)
+                self.assertEqual(caught.exception.stderr, stderr or "empty output from agy print mode")
+
+    def test_pre_push_selects_reviewer_and_blocks_unknown_values(self) -> None:
+        env_key = "CANVAS_TRACE_PRE_PUSH_REVIEWER"
+        config_key = "canvasTrace.prePushReviewer"
+        cases = (
+            (None, None, "codex"),
+            ("gemini", None, "gemini"),
+            ("gemini", "codex", "codex"),
+            ("codex", "gemini", "gemini"),
+            ("unknown", None, None),
+            ("codex", "", None),
+        )
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            subprocess.run(["git", "init", "-q"], check=True)
+            for config, override, expected in cases:
+                with self.subTest(config=config, override=override):
+                    if config is not None:
+                        subprocess.run(["git", "config", "--local", config_key, config], check=True)
+                    env = os.environ.copy()
+                    env.pop(env_key, None)
+                    if override is not None:
+                        env[env_key] = override
+                    stderr = io.StringIO()
+                    with (
+                        patch.dict(os.environ, env, clear=True),
+                        patch.object(cli_chatgpt, "run_prompt", return_value="PASS") as codex,
+                        patch.object(cli_gemini, "run_prompt", return_value="PASS") as gemini,
+                        contextlib.redirect_stderr(stderr),
+                    ):
+                        status = pre_push.check_validation(pre_push.validate_change, "base", "head")
+                    self.assertEqual(status, 0 if expected else 1)
+                    self.assertEqual(codex.call_count, int(expected == "codex"))
+                    self.assertEqual(gemini.call_count, int(expected == "gemini"))
+                    if expected is None:
+                        self.assertIn("알 수 없는 pre-push 검증자", stderr.getvalue())
+
+    def test_pre_push_prompt_limits_review_to_three_static_checks(self) -> None:
+        with (
+            patch.dict(os.environ, {"CANVAS_TRACE_PRE_PUSH_REVIEWER": "codex"}),
+            patch.object(cli_chatgpt, "run_prompt", return_value="PASS") as run_prompt,
+        ):
+            self.assertEqual(pre_push.validate_change("base", "head"), "PASS")
+
+        prompt = run_prompt.call_args.args[0]
+        self.assertEqual(re.findall(r"^\d+\. .+$", prompt, re.MULTILINE), [
+            "1. 캔버스 요구사항과 입출력 계약",
+            "2. 예외·종료 조건·적용 범위",
+            "3. 현행 정본의 누락·충돌과 근거",
+        ])
+        self.assertIn("커밋 스냅샷(`git diff`/`git show`)의 정적 읽기 대조만 수행", prompt)
+        self.assertIn("코드 실행이나 임의 퍼징·반복 실험은 하지 마", prompt)
+        self.assertIn("첫 위반에서 멈추지 말고 세 항목을 모두 확인해 모든 위반을 한 번에 보고", prompt)
+        self.assertNotIn("보안·데이터 무결성 피해", prompt)
+
+    def test_pre_push_prompt_distinguishes_contract_violations_from_advice(self) -> None:
+        with (
+            patch.dict(os.environ, {"CANVAS_TRACE_PRE_PUSH_REVIEWER": "codex"}),
+            patch.object(cli_chatgpt, "run_prompt", return_value="PASS") as run_prompt,
+        ):
+            pre_push.validate_change("base", "head")
+
+        prompt = run_prompt.call_args.args[0]
+        mismatch = next(line for line in prompt.splitlines() if line.startswith("MISMATCH는"))
+        self.assertIn("코드·캔버스·정본이 명백히 충돌", mismatch)
+        self.assertIn("일반적인 실행 환경과 정상 입력 범위에서 명시된 계약 위반", mismatch)
+        advice = next(line for line in prompt.splitlines() if line.startswith("적용되는 기준이 충족되면 PASS"))
+        self.assertIn("문서에 명시적 요구가 없는 비표준 실행 환경이나 극단적 경계 가정은 차단 근거로 삼지 마", advice)
+        self.assertIn("범위 확장 제안·정본 표현 보강은 PASS 설명의 '참고 조언:'", advice)
+
+    def test_pre_push_pass_prints_advice_to_stderr(self) -> None:
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            status = pre_push.check_validation(
+                lambda *_: "PASS\n참고 조언: 정본 문구를 보강할 수 있습니다.", "base", "head",
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(output.getvalue(), "참고 조언: 정본 문구를 보강할 수 있습니다.\n")
+
+    def test_pre_push_blocks_mismatch_inconclusive_and_timeout(self) -> None:
+        cases = (
+            ("MISMATCH", Mock(return_value="MISMATCH\n계약 위반 근거"), ("내용 불일치", "계약 위반 근거")),
+            ("INCONCLUSIVE", Mock(return_value="INCONCLUSIVE\n근거 부족"), ("판단 불가", "근거 부족")),
+            ("timeout", Mock(side_effect=subprocess.TimeoutExpired(["codex"], 128)), ("검증 시간 초과",)),
+        )
+        for verdict, validate, messages in cases:
+            with self.subTest(verdict=verdict):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(pre_push.check_validation(validate, "base", "head"), 1)
+                validate.assert_called_once_with("base", "head")
+                for message in messages:
+                    self.assertIn(message, stderr.getvalue())
+
+    def test_pre_push_blocks_earlier_failed_review_before_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                subprocess.run(["git", "checkout", "-b", "feat/work"], check=True, capture_output=True)
+                commits = []
+                for value in (1, 2):
+                    (work / "app.py").write_text(f"value = {value}\n", encoding="utf-8")
+                    subprocess.run(["git", "add", "app.py"], check=True)
+                    subprocess.run(["git", "commit", "-m", f"work {value}"], check=True, capture_output=True)
+                    commits.append(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+                earlier, tip = commits
+                canonical_review.save_result(earlier, "failed", "정본 검토 실패 근거")
+                canonical_review.save_result(tip, "no_update", "갱신 불필요")
+
+                ref = "refs/heads/feat/work"
+                update = f"{ref} {tip} {ref} {'0' * 40}\n"
+                validate = Mock(return_value="PASS")
+                stderr = io.StringIO()
+                with (
+                    patch.object(sys, "argv", ["pre-push", "origin", "origin"]),
+                    patch.object(sys, "stdin", io.StringIO(update)),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    self.assertEqual(pre_push.main(run_validation=validate), 1)
+                validate.assert_not_called()
+                self.assertIn(f"{earlier}: 정본 검토에 실패했습니다.", stderr.getvalue())
+                self.assertIn(f"--retry {earlier}", stderr.getvalue())
+
+    def test_retry_from_subdirectory_updates_canonical_without_bytecode_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            child = work / "src"
+            child.mkdir()
+            (child / "app.py").write_text("value = 1\n")
+            subprocess.run(["git", "add", "src/app.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-m", "add app"], cwd=work, check=True, capture_output=True)
+            source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+            hooks = install_bundled_hooks(work)
+            workflow = hooks.parent
+            for name in ("push_work.py", "open_pr.py", "record_review.py"):
+                shutil.copy2(SOURCE_DIR / name, workflow / name)
+            for cache in workflow.rglob("__pycache__"):
+                shutil.rmtree(cache)
+
+            bin_dir = base / "bin"
+            env = create_mock_review_clis(bin_dir, base / "review-cli.log")
+            env.pop("PYTHONDONTWRITEBYTECODE", None)
+            env.pop("PYTHONPYCACHEPREFIX", None)
+            proposal = json.dumps({
+                "reason": "등록",
+                "files": {"canvas-trace/knowledge/canonical/app.md":
+                          "---\ntype: Canonical\ntitle: 앱\ndescription: 기준\n---\n본문\n"},
+            })
+            agy = bin_dir / "agy"
+            agy.write_text(
+                "#!/usr/bin/env python3\n"
+                "from pathlib import Path\n"
+                f"assert Path.cwd() == Path({str(work)!r})\n"
+                f"print('UPDATE_NEEDED')\nprint({proposal!r})\n",
+            )
+
+            retry = subprocess.run(
+                [sys.executable, str(hooks / "post_commit.py"), "--retry", source],
+                cwd=child, env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            index = subprocess.check_output(
+                ["git", "show", f"HEAD:{canonical_review.INDEX_PATH}"], cwd=work, text=True,
+            )
+            self.assertIn("(canonical/app.md)", index)
+            self.assertFalse((child / "canvas-trace").exists())
+            for name in ("push_work.py", "open_pr.py", "record_review.py"):
+                subprocess.run(
+                    [sys.executable, str(workflow / name), "--help"],
+                    cwd=child, env=env, check=True, capture_output=True,
+                )
+            for name, args in (
+                ("pre-commit", []), ("post-commit", []),
+                ("post-merge", ["1"]), ("pre-push", ["origin", str(base / "remote.git")]),
+            ):
+                subprocess.run(
+                    [str(hooks / name), *args], cwd=work, env=env,
+                    input=b"", check=True, capture_output=True,
+                )
+            self.assertEqual(list(workflow.rglob("__pycache__")), [])
+
+    def test_canonical_updates_allow_symlink_above_repository_and_reject_links_inside(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            physical = base / "physical"
+            physical.mkdir()
+            work, _ = init_repo_with_bare(physical)
+            alias = base / "alias"
+            alias.symlink_to(physical, target_is_directory=True)
+            linked_root = alias / work.name
+            doc = "---\ntype: Canonical\ntitle: 앱\ndescription: 기준\n---\n본문\n"
+
+            def proposal(filename: str) -> str:
+                return json.dumps({
+                    "reason": "등록",
+                    "files": {f"canvas-trace/knowledge/canonical/{filename}": doc},
+                })
+
+            def head() -> str:
+                return subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=work, text=True,
+                ).strip()
+
+            generated, _ = canonical_commit.commit_proposal(head(), proposal("direct.md"), root=linked_root)
+            self.assertEqual(head(), generated)
+            canonical = work / "canvas-trace/knowledge/canonical"
+            self.assertEqual((canonical / "direct.md").read_text(), doc)
+
+            outside = base / "outside"
+            outside.mkdir()
+            (outside / "protected.md").write_text("원본\n")
+            (canonical / "linked-dir").symlink_to(outside, target_is_directory=True)
+            (canonical / "linked-file.md").symlink_to(outside / "protected.md")
+            for filename in ("linked-dir/protected.md", "linked-file.md"):
+                with self.subTest(filename=filename):
+                    with self.assertRaisesRegex(ValueError, "허용되지 않은 파일 경로"):
+                        canonical_commit.commit_proposal(head(), proposal(filename), root=linked_root)
+            self.assertEqual((outside / "protected.md").read_text(), "원본\n")
+            self.assertEqual(head(), generated)
+
+            child = work / "src"
+            child.mkdir()
+            (child / "app.py").write_text("value = 1\n")
+            subprocess.run(["git", "add", "src/app.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-m", "add app"], cwd=work, check=True, capture_output=True)
+            source = head()
+            hooks = install_bundled_hooks(work)
+            bin_dir = base / "bin"
+            env = create_mock_review_clis(bin_dir, base / "review-cli.log")
+            (bin_dir / "agy").write_text(
+                "#!/usr/bin/env python3\n"
+                f"print('UPDATE_NEEDED')\nprint({proposal('retry.md')!r})\n",
+            )
+            retry = subprocess.run(
+                [sys.executable, str(linked_root / hooks.relative_to(work) / "post_commit.py"), "--retry", source],
+                cwd=linked_root / "src", env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertNotEqual(head(), source)
+            self.assertEqual((canonical / "retry.md").read_text(), doc)
+            self.assertIn("canonical/retry.md", (work / canonical_review.INDEX_PATH).read_text())
+
+    def test_workflow_doc_canvas_template_passes_pre_commit_and_code_only_blocks(self) -> None:
+        template = extract_canvas_template()
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            old_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                (work / "app.py").write_text("print('hello')\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                self.assertEqual(pre_commit.main(), 1)
+
+                canvas = work / "canvas-trace" / "knowledge" / "canvases" / "2026-12-10_sample-work.md"
+                canvas.parent.mkdir(parents=True, exist_ok=True)
+                canvas.write_text(template, encoding="utf-8")
+                subprocess.run(["git", "add", str(canvas)], check=True)
+                self.assertEqual(pre_commit.main(), 0)
+            finally:
+                os.chdir(old_cwd)
+
+    def test_post_commit_timeout_records_failed_and_retry_recovers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            old_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                subprocess.run(["git", "checkout", "-b", "feat/timeout"], check=True, capture_output=True)
+                (work / "app.py").write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: add app"], check=True, capture_output=True)
+                sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                base_sha = subprocess.check_output(["git", "rev-parse", "main"], text=True).strip()
+
+                seen_timeouts: list[float | None] = []
+
+                def slow_cli(prompt: str, *, timeout: float | None = None) -> str:
+                    seen_timeouts.append(timeout)
+                    raise subprocess.TimeoutExpired(cmd=["agy"], timeout=timeout or 128)
+
+                rc = post_commit.main([], run_cli=slow_cli)
+                self.assertEqual(rc, 1)
+                self.assertEqual(seen_timeouts, [post_commit.REVIEW_TIMEOUT_SECONDS])
+
+                record = json.loads(canonical_review.result_path(sha).read_text(encoding="utf-8"))
+                self.assertEqual(record["status"], "failed")
+                self.assertIn("128초", record["reason"])
+
+                problem = canonical_review.review_problem(base_sha, sha, "0" * 40)
+                self.assertIsNotNone(problem)
+                self.assertIn("--retry", problem)
+
+                def ok_cli(prompt: str, *, timeout: float | None = None) -> str:
+                    return "NO_UPDATE\n정본 갱신 불필요 확인"
+
+                retry_rc = post_commit.main(["--retry", sha], run_cli=ok_cli)
+                self.assertEqual(retry_rc, 0)
+                recovered = json.loads(canonical_review.result_path(sha).read_text(encoding="utf-8"))
+                self.assertEqual(recovered["status"], "no_update")
+                self.assertIsNone(canonical_review.review_problem(base_sha, sha, "0" * 40))
+            finally:
+                os.chdir(old_cwd)
+
+    def test_post_merge_reviews_clean_merge_commit_and_allows_push_without_retry(self) -> None:
+        template = extract_canvas_template()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "review-cli.log"
+            env = create_mock_review_clis(base / "bin", log_file, review_mode="no_update")
+
+            subprocess.run(["git", "checkout", "-b", "feat/a"], cwd=work, check=True, capture_output=True)
+            (work / "feat.py").write_text("a = 1\n", encoding="utf-8")
+            canvas = work / "canvas-trace" / "knowledge" / "canvases" / "2026-12-10_feat-a.md"
+            canvas.parent.mkdir(parents=True, exist_ok=True)
+            canvas.write_text(template, encoding="utf-8")
+            subprocess.run(["git", "add", "feat.py", str(canvas)], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-m", "feat: a"], cwd=work, env=env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "-u", "origin", "feat/a"], cwd=work, env=env, check=True, capture_output=True)
+
+            # Advance main with a non-conflicting change (bypassing hooks as if merged on GitHub).
+            subprocess.run(["git", "checkout", "main"], cwd=work, check=True, capture_output=True)
+            (work / "main_only.py").write_text("m = 2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "main_only.py"], cwd=work, check=True)
+            subprocess.run(
+                ["git", "commit", "--no-verify", "-m", "main advance"],
+                cwd=work, env=env, check=True, capture_output=True,
+            )
+            subprocess.run(["git", "push", "--no-verify", "origin", "main"], cwd=work, env=env, check=True, capture_output=True)
+
+            # Clean merge origin/main into feat/a: post-merge should record result so push succeeds directly.
+            subprocess.run(["git", "checkout", "feat/a"], cwd=work, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--no-edit", "origin/main"], cwd=work, env=env, check=True, capture_output=True)
+            merge_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+            result_file = Path(
+                subprocess.check_output(
+                    ["git", "rev-parse", "--git-path", f"canvas-trace/canonical-update/{merge_sha}.json"],
+                    cwd=work, text=True,
+                ).strip()
+            )
+            if not result_file.is_absolute():
+                result_file = work / result_file
+            self.assertTrue(result_file.is_file())
+            self.assertEqual(json.loads(result_file.read_text(encoding="utf-8"))["status"], "no_update")
+
+            push = subprocess.run(["git", "push", "origin", "feat/a"], cwd=work, env=env, capture_output=True, text=True)
+            self.assertEqual(push.returncode, 0, msg=push.stderr)
+
+    def test_post_merge_failure_still_blocks_push(self) -> None:
+        template = extract_canvas_template()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "review-cli.log"
+            ok_env = create_mock_review_clis(base / "bin_ok", log_file, review_mode="no_update")
+            fail_env = create_mock_review_clis(base / "bin_fail", log_file, review_mode="fail")
+
+            subprocess.run(["git", "checkout", "-b", "feat/b"], cwd=work, check=True, capture_output=True)
+            (work / "feat.py").write_text("b = 1\n", encoding="utf-8")
+            canvas = work / "canvas-trace" / "knowledge" / "canvases" / "2026-12-10_feat-b.md"
+            canvas.parent.mkdir(parents=True, exist_ok=True)
+            canvas.write_text(template, encoding="utf-8")
+            subprocess.run(["git", "add", "feat.py", str(canvas)], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-m", "feat: b"], cwd=work, env=ok_env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "-u", "origin", "feat/b"], cwd=work, env=ok_env, check=True, capture_output=True)
+
+            subprocess.run(["git", "checkout", "main"], cwd=work, check=True, capture_output=True)
+            (work / "main_only.py").write_text("m = 3\n", encoding="utf-8")
+            subprocess.run(["git", "add", "main_only.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-m", "main advance"], cwd=work, env=ok_env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "--no-verify", "origin", "main"], cwd=work, env=ok_env, check=True, capture_output=True)
+
+            subprocess.run(["git", "checkout", "feat/b"], cwd=work, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--no-edit", "origin/main"], cwd=work, env=fail_env, check=True, capture_output=True)
+            merge_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+            result_file = Path(
+                subprocess.check_output(
+                    ["git", "rev-parse", "--git-path", f"canvas-trace/canonical-update/{merge_sha}.json"],
+                    cwd=work, text=True,
+                ).strip()
+            )
+            if not result_file.is_absolute():
+                result_file = work / result_file
+            self.assertTrue(result_file.is_file(), "post-merge must record failed JSON for the new merge commit")
+            record = json.loads(result_file.read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "failed")
+            self.assertIn("근거가 부족해 검토에 실패했습니다.", record["reason"])
+
+            push = subprocess.run(["git", "push", "origin", "feat/b"], cwd=work, env=fail_env, capture_output=True, text=True)
+            self.assertNotEqual(push.returncode, 0)
+            self.assertIn("--retry", push.stderr)
+
+    def test_post_merge_skips_fast_forward_and_squash_merges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "review-cli.log"
+            env = create_mock_review_clis(base / "bin", log_file, review_mode="no_update")
+
+            # Create commit on branch without running hooks.
+            subprocess.run(["git", "checkout", "-b", "topic"], cwd=work, check=True, capture_output=True)
+            (work / "topic.py").write_text("t = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "topic.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-m", "topic"], cwd=work, env=env, check=True, capture_output=True)
+            log_file.unlink(missing_ok=True)
+
+            # Fast-forward merge into main -> post-merge must NOT invoke agy.
+            subprocess.run(["git", "checkout", "main"], cwd=work, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--ff-only", "topic"], cwd=work, env=env, check=True, capture_output=True)
+            self.assertFalse(log_file.exists())
+
+            # Squash merge -> post-merge receives squash_flag=1 and must NOT invoke agy.
+            subprocess.run(["git", "checkout", "-b", "squash-src"], cwd=work, check=True, capture_output=True)
+            (work / "sq.py").write_text("s = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "sq.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-m", "sq"], cwd=work, env=env, check=True, capture_output=True)
+            log_file.unlink(missing_ok=True)
+
+            subprocess.run(["git", "checkout", "main"], cwd=work, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--squash", "squash-src"], cwd=work, env=env, check=True, capture_output=True)
+            self.assertFalse(log_file.exists())
+
+    def test_post_merge_skips_fast_forward_onto_existing_merge_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "review-cli.log"
+            env = create_mock_review_clis(base / "bin", log_file, review_mode="no_update")
+
+            # Create an existing merge commit M on branch 'other' whose 1st parent is current 'main'.
+            subprocess.run(["git", "checkout", "-b", "side"], cwd=work, check=True, capture_output=True)
+            (work / "side.py").write_text("s = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "side.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-m", "side"], cwd=work, env=env, check=True, capture_output=True)
+
+            subprocess.run(["git", "checkout", "-b", "other", "main"], cwd=work, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--no-ff", "--no-edit", "side"], cwd=work, env=env, check=True, capture_output=True)
+            existing_merge_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+
+            # Delete any prior review file and log so we verify fast-forward does not invoke Codex at all.
+            result_file = Path(
+                subprocess.check_output(
+                    ["git", "rev-parse", "--git-path", f"canvas-trace/canonical-update/{existing_merge_sha}.json"],
+                    cwd=work, text=True,
+                ).strip()
+            )
+            if not result_file.is_absolute():
+                result_file = work / result_file
+            result_file.unlink(missing_ok=True)
+            log_file.unlink(missing_ok=True)
+
+            # Fast-forward 'main' (1st parent of M) directly onto existing merge commit M.
+            subprocess.run(["git", "checkout", "main"], cwd=work, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--ff-only", "other"], cwd=work, env=env, check=True, capture_output=True)
+            self.assertEqual(
+                subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip(),
+                existing_merge_sha,
+            )
+            self.assertFalse(log_file.exists(), "fast-forward onto an existing merge commit must not run Gemini")
+            self.assertFalse(result_file.exists(), "fast-forward must not write a new review result")
+
+    def test_conflict_resolved_merge_triggers_post_commit_and_pushes(self) -> None:
+        template = extract_canvas_template()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "review-cli.log"
+            env = create_mock_review_clis(base / "bin", log_file, review_mode="no_update")
+
+            subprocess.run(["git", "checkout", "-b", "feat/conflict"], cwd=work, check=True, capture_output=True)
+            (work / "shared.py").write_text("v = 'feat'\n", encoding="utf-8")
+            canvas = work / "canvas-trace" / "knowledge" / "canvases" / "2026-12-10_conflict.md"
+            canvas.parent.mkdir(parents=True, exist_ok=True)
+            canvas.write_text(template, encoding="utf-8")
+            subprocess.run(["git", "add", "shared.py", str(canvas)], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-m", "feat: shared"], cwd=work, env=env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "-u", "origin", "feat/conflict"], cwd=work, env=env, check=True, capture_output=True)
+
+            subprocess.run(["git", "checkout", "main"], cwd=work, check=True, capture_output=True)
+            (work / "shared.py").write_text("v = 'main'\n", encoding="utf-8")
+            subprocess.run(["git", "add", "shared.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-m", "main shared"], cwd=work, env=env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "--no-verify", "origin", "main"], cwd=work, env=env, check=True, capture_output=True)
+
+            subprocess.run(["git", "checkout", "feat/conflict"], cwd=work, check=True, capture_output=True)
+            merge = subprocess.run(["git", "merge", "origin/main"], cwd=work, env=env, capture_output=True, text=True)
+            self.assertNotEqual(merge.returncode, 0)
+
+            # Resolve conflict and update canvas so pre-commit passes, then commit -> post-commit reviews merge commit.
+            (work / "shared.py").write_text("v = 'resolved'\n", encoding="utf-8")
+            canvas.write_text(template + "\n<!-- conflict resolved -->\n", encoding="utf-8")
+            subprocess.run(["git", "add", "shared.py", str(canvas)], cwd=work, check=True)
+            subprocess.run(["git", "commit", "--no-edit"], cwd=work, env=env, check=True, capture_output=True)
+
+            push = subprocess.run(["git", "push", "origin", "feat/conflict"], cwd=work, env=env, capture_output=True, text=True)
+            self.assertEqual(push.returncode, 0, msg=push.stderr)
+
+    def test_pre_commit_allows_standalone_knowledge_index_update(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            old_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                idx = work / canonical_review.INDEX_PATH
+                idx.parent.mkdir(parents=True, exist_ok=True)
+                idx.write_text("# Knowledge Index\n\n## 등록된 정본\n\n- [규칙](canonical/rule.md)\n", encoding="utf-8")
+                subprocess.run(["git", "add", canonical_review.INDEX_PATH], check=True)
+                self.assertEqual(pre_commit.main(), 0)
+            finally:
+                os.chdir(old_cwd)
+
+    def test_canonical_commit_validates_okf_and_auto_registers_index_without_duplicates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            old_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                idx = work / canonical_review.INDEX_PATH
+                idx.parent.mkdir(parents=True, exist_ok=True)
+                idx.write_text(
+                    "# Knowledge Index\n\n사용자 메모 보존.\n\n## 등록된 정본\n\n"
+                    "- 아직 등록된 정본이 없다. 정본 문서가 추가되면 이 목록에 상대 경로 링크를 연결한다.\n",
+                    encoding="utf-8",
+                )
+                subprocess.run(["git", "add", canonical_review.INDEX_PATH], check=True)
+                subprocess.run(["git", "commit", "-m", "chore: add index"], check=True, capture_output=True)
+
+                subprocess.run(["git", "checkout", "-b", "feat/okf"], check=True, capture_output=True)
+                (work / "greeting.py").write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "greeting.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: greeting"], check=True, capture_output=True)
+                source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                # 1. Invalid OKF (missing type: Canonical) must fail and record failed status
+                bad_proposal = json.dumps({
+                    "reason": "정본 추가",
+                    "files": {"canvas-trace/knowledge/canonical/greeting.md": "# No frontmatter\nbody\n"},
+                })
+                rc_bad = post_commit.main([], run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{bad_proposal}")
+                self.assertEqual(rc_bad, 1)
+                bad_rec = json.loads(canonical_review.result_path(source_sha).read_text(encoding="utf-8"))
+                self.assertEqual(bad_rec["status"], "failed")
+                self.assertIn("YAML frontmatter", bad_rec["reason"])
+                self.assertFalse((work / "canvas-trace/knowledge/canonical/greeting.md").exists())
+
+                # 2. Retry with valid OKF succeeds, commits canonical + updates index.md preserving user note
+                valid_doc = (
+                    "---\n"
+                    "type: Canonical\n"
+                    "title: 한국어 인사 형식\n"
+                    "description: 공백 정리 및 기본 호칭 기준을 정한다.\n"
+                    "---\n\n"
+                    "빈 이름에는 기본 호칭 손님을 사용한다.\n"
+                )
+                good_proposal = json.dumps({
+                    "reason": "인사 기준 반영",
+                    "files": {"canvas-trace/knowledge/canonical/greeting.md": valid_doc},
+                })
+                rc_ok = post_commit.main(["--retry", source_sha], run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{good_proposal}")
+                self.assertEqual(rc_ok, 0)
+                ok_rec = json.loads(canonical_review.result_path(source_sha).read_text(encoding="utf-8"))
+                self.assertEqual(ok_rec["status"], "updated")
+
+                index_text = idx.read_text(encoding="utf-8")
+                self.assertIn("사용자 메모 보존.", index_text)
+                self.assertNotIn("아직 등록된 정본이 없다.", index_text)
+                self.assertEqual(index_text.count("(canonical/greeting.md)"), 1)
+                self.assertIn("- [한국어 인사 형식](canonical/greeting.md)", index_text)
+
+                # 3. Updating the same canonical doc again must NOT duplicate the index link
+                (work / "greeting.py").write_text("x = 2\n", encoding="utf-8")
+                subprocess.run(["git", "add", "greeting.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: greeting v2"], check=True, capture_output=True)
+                good_proposal_v2 = json.dumps({
+                    "reason": "인사 기준 보강",
+                    "files": {"canvas-trace/knowledge/canonical/greeting.md": valid_doc + "\n공백도 제거한다.\n"},
+                })
+                rc_ok2 = post_commit.main([], run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{good_proposal_v2}")
+                self.assertEqual(rc_ok2, 0)
+                self.assertEqual(idx.read_text(encoding="utf-8").count("(canonical/greeting.md)"), 1)
+            finally:
+                os.chdir(old_cwd)
+
+    def test_canonical_commit_creates_missing_index_escapes_links_and_keeps_atomic_on_encode_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            old_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                subprocess.run(["git", "checkout", "-b", "feat/edge"], check=True, capture_output=True)
+                (work / "edge.py").write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "edge.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: edge"], check=True, capture_output=True)
+                source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                # 1. Second file has invalid UTF-8 surrogate -> must fail BEFORE writing first file or index
+                doc1 = "---\ntype: Canonical\ntitle: 정상 문서\ndescription: 설명\n---\n\n본문\n"
+                doc2_bad = "---\ntype: Canonical\ntitle: 깨진 문서\ndescription: 설명\n---\n\n본문 \ud800\n"
+                bad_proposal = json.dumps({
+                    "reason": "인코딩 오류 시험",
+                    "files": {
+                        "canvas-trace/knowledge/canonical/first.md": doc1,
+                        "canvas-trace/knowledge/canonical/second.md": doc2_bad,
+                    },
+                })
+                rc_fail = post_commit.main([], run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{bad_proposal}")
+                self.assertEqual(rc_fail, 1)
+                self.assertFalse((work / "canvas-trace/knowledge/canonical/first.md").exists())
+                self.assertFalse((work / "canvas-trace/knowledge/canonical/second.md").exists())
+                self.assertFalse((work / canonical_review.INDEX_PATH).exists())
+
+                # 2. Missing index.md is auto-created and space / bracket characters in title & filename are escaped
+                special_doc = (
+                    "---\n"
+                    "type: Canonical\n"
+                    "title: 규칙 [v1]\n"
+                    "description: 공백 경로 및 대괄호 제목 테스트\n"
+                    "---\n\n"
+                    "본문 내용\n"
+                )
+                good_proposal = json.dumps({
+                    "reason": "신규 인덱스 자동 생성 확인",
+                    "files": {"canvas-trace/knowledge/canonical/my rule.md": special_doc},
+                })
+                rc_ok = post_commit.main(["--retry", source_sha], run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{good_proposal}")
+                self.assertEqual(rc_ok, 0)
+                idx = work / canonical_review.INDEX_PATH
+                self.assertTrue(idx.is_file())
+                self.assertIn(r"- [규칙 \[v1\]](canonical/my%20rule.md)", idx.read_text(encoding="utf-8"))
+            finally:
+                os.chdir(old_cwd)
+
+    def test_canonical_commit_preserves_hardlink_targets_ignores_code_fences_and_quotes_hash_query(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            old_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                canonical_dir = work / "canvas-trace/knowledge/canonical"
+                canonical_dir.mkdir(parents=True, exist_ok=True)
+                tracked_doc = canonical_dir / "shared.md"
+                tracked_doc.write_text(
+                    "---\ntype: Canonical\ntitle: 기존 정본\ndescription: 기존 설명\n---\n\n원본 내용\n",
+                    encoding="utf-8",
+                )
+                idx = work / canonical_review.INDEX_PATH
+                idx.write_text(
+                    "# Knowledge Index\n\n"
+                    "```markdown\n"
+                    "- [예시](canonical/a#b?.md)\n"
+                    "```\n\n"
+                    "## 등록된 정본\n\n"
+                    "- [기존 정본](canonical/shared.md)\n",
+                    encoding="utf-8",
+                )
+                subprocess.run(["git", "add", str(tracked_doc), str(idx)], check=True)
+                subprocess.run(["git", "commit", "-m", "chore: seed canonical and index"], check=True, capture_output=True)
+
+                # Hardlink outside repo to both tracked canonical doc and index.md
+                outside_doc = base / "outside-shared.md"
+                outside_idx = base / "outside-index.md"
+                os.link(tracked_doc, outside_doc)
+                os.link(idx, outside_idx)
+                orig_outside_doc = outside_doc.read_text(encoding="utf-8")
+                orig_outside_idx = outside_idx.read_text(encoding="utf-8")
+
+                subprocess.run(["git", "checkout", "-b", "feat/hardlink"], check=True, capture_output=True)
+                (work / "work.py").write_text("v = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "work.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: work"], check=True, capture_output=True)
+
+                updated_shared = "---\ntype: Canonical\ntitle: 기존 정본\ndescription: 갱신 설명\n---\n\n새 내용\n"
+                special_doc = "---\ntype: Canonical\ntitle: 특수 경로\ndescription: 해시와 물음표\n---\n\n내용\n"
+                proposal = json.dumps({
+                    "reason": "하드링크·코드블록·특수문자 검증",
+                    "files": {
+                        "canvas-trace/knowledge/canonical/shared.md": updated_shared,
+                        "canvas-trace/knowledge/canonical/a#b?.md": special_doc,
+                    },
+                })
+                rc = post_commit.main([], run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{proposal}")
+                self.assertEqual(rc, 0)
+
+                # Hardlink targets outside repo must remain completely untouched
+                self.assertEqual(outside_doc.read_text(encoding="utf-8"), orig_outside_doc)
+                self.assertEqual(outside_idx.read_text(encoding="utf-8"), orig_outside_idx)
+                self.assertIn("새 내용", tracked_doc.read_text(encoding="utf-8"))
+
+                # Code fence example preserved AND real percent-encoded link added
+                idx_text = idx.read_text(encoding="utf-8")
+                self.assertIn("```markdown\n- [예시](canonical/a#b?.md)\n```", idx_text)
+                self.assertIn("- [특수 경로](canonical/a%23b%3F.md)", idx_text)
+
+                # Re-updating a#b?.md must not duplicate the encoded link
+                (work / "work.py").write_text("v = 2\n", encoding="utf-8")
+                subprocess.run(["git", "add", "work.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: work v2"], check=True, capture_output=True)
+                proposal_v2 = json.dumps({
+                    "reason": "특수 경로 재갱신",
+                    "files": {"canvas-trace/knowledge/canonical/a#b?.md": special_doc + "\n추가\n"},
+                })
+                rc2 = post_commit.main([], run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{proposal_v2}")
+                self.assertEqual(rc2, 0)
+                self.assertEqual(idx.read_text(encoding="utf-8").count("(canonical/a%23b%3F.md)"), 1)
+            finally:
+                os.chdir(old_cwd)
+
+    def test_updated_index_handles_fenced_placeholders_commented_headings_unclosed_blocks_and_fragments(self) -> None:
+        # 1. Placeholder inside fenced code block is preserved
+        with_fenced_placeholder = "## 등록된 정본\n~~~\n- 아직 등록된 정본이 없다. 예시\n~~~\n"
+        updated = canonical_commit._updated_index_content(with_fenced_placeholder, [("canonical/a.md", "정본")])
+        assert updated is not None
+        self.assertIn("~~~\n- 아직 등록된 정본이 없다. 예시\n~~~", updated)
+        self.assertIn("- [정본](canonical/a.md)", updated)
+
+        # 2. Heading inside HTML comment is ignored; new section is appended outside comment
+        with_commented_heading = "<!--\n## 등록된 정본\n## 예시\n-->\n"
+        updated_comment = canonical_commit._updated_index_content(with_commented_heading, [("canonical/a.md", "정본")])
+        assert updated_comment is not None
+        self.assertTrue(updated_comment.startswith("<!--\n## 등록된 정본\n## 예시\n-->\n"))
+        self.assertTrue(updated_comment.rstrip().endswith("## 등록된 정본\n\n- [정본](canonical/a.md)"))
+
+        # 3. Unclosed fence or HTML comment raises clear ValueError instead of inserting hidden link
+        with self.assertRaises(ValueError):
+            canonical_commit._updated_index_content("## 등록된 정본\n~~~\n예시\n", [("canonical/a.md", "정본")])
+        with self.assertRaises(ValueError):
+            canonical_commit._updated_index_content("## 등록된 정본\n<!-- unclosed\n", [("canonical/a.md", "정본")])
+
+        # 4. Raw URL fragment (canonical/a#b?.md -> path canonical/a) does not collide with file canonical/a#b?.md
+        with_fragment = "## 등록된 정본\n\n- [다른 파일의 앵커](canonical/a#b?.md)\n"
+        updated_fragment = canonical_commit._updated_index_content(with_fragment, [("canonical/a#b?.md", "정본")])
+        assert updated_fragment is not None
+        self.assertIn("- [다른 파일의 앵커](canonical/a#b?.md)", updated_fragment)
+        self.assertIn("- [정본](canonical/a%23b%3F.md)", updated_fragment)
+
+        # 5. Inline code containing `<!--`, comment ending on same line as `-->## 기타`, and malformed external URL
+        with_inline_code = "## 등록된 정본\n\n설명에서 `<!--` 표기를 사용한다.\n"
+        updated_inline = canonical_commit._updated_index_content(with_inline_code, [("canonical/a.md", "정본")])
+        assert updated_inline is not None
+        self.assertIn("설명에서 `<!--` 표기를 사용한다.", updated_inline)
+        self.assertIn("- [정본](canonical/a.md)", updated_inline)
+
+        with_comment_heading = "## 등록된 정본\n\n<!-- 메모\n-->## 기타\n"
+        updated_cm = canonical_commit._updated_index_content(with_comment_heading, [("canonical/a.md", "정본")])
+        assert updated_cm is not None
+        self.assertTrue(updated_cm.rstrip().endswith("-->## 기타\n- [정본](canonical/a.md)"))
+
+        with_malformed_url = "## 등록된 정본\n\n- [외부](http://[invalid)\n"
+        updated_bad_url = canonical_commit._updated_index_content(with_malformed_url, [("canonical/a.md", "정본")])
+        assert updated_bad_url is not None
+        self.assertIn("- [외부](http://[invalid)", updated_bad_url)
+        self.assertIn("- [정본](canonical/a.md)", updated_bad_url)
+
+        # 6. Multiline inline code, backslash-escaped `<!--`, and heading with trailing closed HTML comment
+        with_multiline_code = "## 등록된 정본\n\n설명에서 `HTML\n<!--` 표기를 사용한다.\n"
+        updated_ml = canonical_commit._updated_index_content(with_multiline_code, [("canonical/a.md", "정본")])
+        assert updated_ml is not None
+        self.assertIn("- [정본](canonical/a.md)", updated_ml)
+
+        with_escaped_comment = "## 등록된 정본\n\n설명에서 \\<!-- 표기를 사용한다.\n"
+        updated_esc = canonical_commit._updated_index_content(with_escaped_comment, [("canonical/a.md", "정본")])
+        assert updated_esc is not None
+        self.assertIn("- [정본](canonical/a.md)", updated_esc)
+
+        with_trailing_heading_comment = "## 등록된 정본 <!-- 정본 목록 -->\n\n- 아직 등록된 정본이 없다.\n"
+        updated_thc = canonical_commit._updated_index_content(
+            with_trailing_heading_comment, [("canonical/a.md", "정본")]
+        )
+        assert updated_thc is not None
+        self.assertEqual(updated_thc.count("## 등록된 정본"), 1)
+        self.assertNotIn("아직 등록된 정본이 없다.", updated_thc)
+        self.assertIn("- [정본](canonical/a.md)", updated_thc)
+
+    def test_cli_chatgpt_builds_disabled_skills_config_with_symlinks(self) -> None:
+        import tomllib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real_skill_dir = base / "real-skills" / '한글 😀 "quote"'
+            real_skill_dir.mkdir(parents=True)
+            real_skill = real_skill_dir / "SKILL.md"
+            real_skill.write_text("# code-review\n", encoding="utf-8")
+
+            fake_home = base / "home"
+            agents_skills = fake_home / ".agents" / "skills"
+            agents_skills.mkdir(parents=True)
+            link_dir = agents_skills / "code-review"
+            link_dir.symlink_to(real_skill_dir)
+
+            # Empty case omits -c
+            self.assertEqual(cli_chatgpt.build_command([]), [
+                "codex", "-a", "never", "exec", "--sandbox", "read-only", "--ephemeral", "--color", "never", "-",
+            ])
+
+            old_home = os.environ.get("HOME")
+            old_codex_home = os.environ.get("CODEX_HOME")
+            os.environ["HOME"] = str(fake_home)
+            os.environ["CODEX_HOME"] = str(fake_home / ".codex")
+            try:
+                cmd = cli_chatgpt.build_command()
+                self.assertIn("-c", cmd)
+                cfg = cmd[cmd.index("-c") + 1]
+                self.assertTrue(cfg.startswith("skills.config=["))
+                parsed = tomllib.loads(cfg)
+                paths = [entry["path"] for entry in parsed["skills"]["config"]]
+                self.assertIn(str(link_dir / "SKILL.md"), paths)
+                self.assertIn(str(real_skill.resolve()), paths)
+                self.assertTrue(all(entry["enabled"] is False for entry in parsed["skills"]["config"]))
+            finally:
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+                if old_codex_home is None:
+                    os.environ.pop("CODEX_HOME", None)
+                else:
+                    os.environ["CODEX_HOME"] = old_codex_home
+
+
+if __name__ == "__main__":
+    unittest.main()
