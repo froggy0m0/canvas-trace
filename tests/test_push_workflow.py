@@ -121,6 +121,59 @@ class PushWorkflowTests(unittest.TestCase):
                 self.assertIn("비어 있지 않은 제목·본문", stderr.getvalue())
                 api.assert_not_called()
 
+    def test_rejects_local_file_links_before_lookup_and_allows_code_examples(self):
+        rejected_cases = (
+            ("Work [내부](file:///tmp/a.md)", "Summary"),
+            ("Work", "참고: [문서](file:///tmp/internal.md)"),
+            ("Work", "참고: FILE://localhost/C:/temp/log.txt"),
+            ("Work", "참고: <file:///home/user/notes.md>"),
+            ("Work", "참고: [문서]( /srv/a.md )"),
+            ("Work", "참고: [문서](\n/tmp/a.md)"),
+            ("Work", "참고: [![img](https://example.com/a.png)](/tmp/a.md)"),
+            ("Work", '참고: <a href="/tmp/a.md">문서</a>'),
+            ("Work", "참고: [문서](&#47;srv/a.md)"),
+            ("Work", "참고: [문서](</Users/alice/my doc.md>)"),
+            ("Work", "[문서][local]\n\n[local]: /home/user/a.md"),
+            ("Work", "[문서][local]\n\n[local]:/srv/a.md"),
+            ("Work", "[문서][local]\n\n[local]:\n  /srv/a.md"),
+            ("Work", "- 참고\n\n    [문서][local]\n\n    [local]: /srv/a.md"),
+            ("Work", "[문서][local]\n\n[local]: file:///tmp/a.md"),
+            ("Work", r"참고: [문서](C:\Users\alice\doc.md)"),
+            ("Work", "코드 예시는 괜찮지만 `ok` 밖에 file:///tmp/leak.md 가 있음"),
+            ("Work", "`unclosed tick [문서](file:///tmp/leak.md)"),
+            ("Work", "`example\n\n[문서](/home/user/a.md)\n\nend`"),
+            ("Work", "`example\n# [문서](/srv/a.md)\nend`"),
+            ("Work", "`start\n---\n[문서](/srv/a.md)\nend`"),
+            ("Work", "- `example\n- [문서](/srv/a.md)\n- end`"),
+            ("Work", "    - [문서](file:///tmp/list-item.md)"),
+        )
+        for title, body in rejected_cases:
+            with self.subTest(title=title, body=body):
+                stderr = io.StringIO()
+                with patch.object(open_pr, "gh_api") as api, contextlib.redirect_stderr(stderr):
+                    status = open_pr.check_pr(
+                        REPOSITORY, BRANCH, "main", commit="a" * 40, title=title, body=body,
+                    )
+                self.assertEqual(status, 1)
+                self.assertIn("로컬 파일 경로", stderr.getvalue())
+                api.assert_not_called()
+                with self.assertRaises(ValueError):
+                    open_pr.create_pr(
+                        REPOSITORY, BRANCH, "main", "a" * 40, title=title, body=body,
+                    )
+
+        allowed_bodies = (
+            "## 변경 내용\n\n- `file:///` 링크를 차단합니다.\n",
+            "```markdown\n[예시](file:///tmp/example.md)\n```\n",
+            "- 예시:\n    ```markdown\n    [예시](/tmp/example.md)\n    ```\n",
+            "> ```markdown\n> [예시](file:///tmp/example.md)\n> ```\n",
+            "<details><summary>세부 결과</summary>\n\n- 통과\n\n</details>\n",
+            "[코드](https://github.com/owner/repo/blob/main/app.py#L1) 및 [문서](docs/guide.md)\n",
+        )
+        for body in allowed_bodies:
+            with self.subTest(allowed_body=body):
+                open_pr.validate_pr_text("Work", body)
+
     def test_existing_pr_is_reused_only_when_base_matches(self):
         for base in ("main", "release"):
             for draft in ({}, {"title": "Work", "body": "Summary"}):
@@ -160,13 +213,13 @@ class PushWorkflowTests(unittest.TestCase):
         commit = subprocess.check_output(["git", "rev-parse", BRANCH], cwd=bare, text=True).strip()
         return work, base, commit
 
-    def test_creates_pr_from_subdirectory_with_no_update_reason(self):
+    def test_creates_pr_from_subdirectory_preserving_submitted_body(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             work, base, commit = self.make_pushed_branch(directory)
             records = work / ".git/canvas-trace/canonical-update"
             records.mkdir(parents=True)
-            reason = "정본 갱신이 필요하지 않습니다."
+            reason = "정본 갱신이 필요하지 않습니다. [로컬 문서](file:///tmp/internal.md)"
             (records / f"{commit}.json").write_text(
                 json.dumps({"status": "no_update", "reason": reason}), encoding="utf-8",
             )
@@ -203,7 +256,8 @@ print(json.dumps(response))
                 encoding="utf-8",
             )
             gh.chmod(0o755)
-            (child / "body.md").write_text("Summary", encoding="utf-8")
+            body = "## 변경 내용\n\n- 표시 동작을 변경했습니다.\n"
+            (child / "body.md").write_text(body, encoding="utf-8")
             env = os.environ.copy()
             env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
             env.pop("PYTHONDONTWRITEBYTECODE", None)
@@ -214,7 +268,7 @@ print(json.dumps(response))
                         [sys.executable, script, "--repo", REPOSITORY, "--branch", BRANCH,
                          "--target", "main", "--commit", commit, "--title", "Work",
                          "--body-file", body_file],
-                        cwd=child, env=env, input="Summary" if body_file == "-" else None,
+                        cwd=child, env=env, input=body if body_file == "-" else None,
                         text=True, capture_output=True,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -225,7 +279,7 @@ print(json.dumps(response))
                         "head": BRANCH,
                         "base": "main",
                         "title": "Work",
-                        "body": f"Summary\n\n## 정본 갱신이 불필요했던 이유\n\n- `{commit[:12]}` {reason}",
+                        "body": body,
                         "draft": False,
                     })
                     payload_file.unlink()
