@@ -12,10 +12,30 @@ CANVAS_PATH = "canvas-trace/knowledge/canvases/"
 CANONICAL_PATH = "canvas-trace/knowledge/canonical/"
 INDEX_PATH = "canvas-trace/knowledge/index.md"
 
-APPLICABLE_CRITERIA = (
-    "지정된 커밋의 캔버스 요구사항과 현행 정본을 근거로 삼아. "
-    "입출력 계약, 명시된 예외와 종료 조건, 적용 범위를 빠짐없이 확인해. "
-    "코드에서 관찰한 동작과 명시된 기준을 구분하고, 추측을 정책으로 확정하지 마."
+COMMON_CRITERIA = (
+    "대상 범위의 캔버스 요구사항과 유효한 정본을 근거로 삼아. "
+    "코드 관찰만으로 정책을 확정하지 말고, 명세와 구현 세부 사항을 구분해 판단해."
+)
+
+AUTHORING_CRITERIA = (
+    "정본에는 다른 구현으로 대체해도 동일한 명세(적용 범위·입출력·표시 규칙·공개 API·불변식·정책적 예외·종료 조건)가 유지되는 내용만 남기고, "
+    "내부 함수·클래스·변수명이나 최종 출력에 영향 없는 중간 계산 방식, 라이브러리 호출 인자, 내부 예외 타입 같은 구현 세부 사항은 적지 마. "
+    "주제별 소제목, 짧은 문단과 목록, 문단 사이 빈 줄로 깔끔하게 정리하고 "
+    "'(명시된 기준)', '(코드에서 관찰한 동작)' 같은 기계적 꼬리표를 달지 마. "
+    "코드는 캔버스 결정 반영 확인용 참고 자료로만 읽고 코드에만 있는 새 정책을 정본에 승격하지 마. "
+    "코드에만 새 변경이 있고 캔버스·정본에 반영할 승인 명세가 없으면 정본에 승격하지 말고 NO_UPDATE로 기록해 pre-push에 맡겨. "
+    "코드↔캔버스 불일치가 있어도 정본 초안에는 캔버스에 승인된 명세를 반영하고, 코드 불일치 차단은 pre-push에 맡겨. "
+    "INCONCLUSIVE는 문서 근거 자체의 모순(캔버스 내부 모순·캔버스와 기존 정본의 대체 관계 불명확)이나 근거를 읽을 수 없을 때만 사용해."
+)
+
+VALIDATION_CRITERIA = (
+    "유효 기준은 비교 시작점 A의 기존 유효 정본·선행 캔버스(이번 변경으로 대체되지 않은 항목)와 A에서 C까지의 캔버스 결정 및 명시적 대체 관계로 추적해. "
+    "C에 잘못 들어간 무근거 정본이 자기 스스로의 근거가 되지 않게 주의해. "
+    "항목별 유효 기준을 확정할 수 없으면(대체 관계 불명확 충돌, 캔버스 없는 코드 정책 변경, 근거 읽기 불가) MISMATCH로 단정하지 말고 INCONCLUSIVE로 둬. "
+    "확정된 유효 기준을 코드가 위반하거나, 캔버스 명세가 정본에 누락·불일치하거나, 정본이 근거 없이 정책을 추가·변경·삭제한 경우에만 MISMATCH로 차단해. "
+    "(명시적으로 대체된 과거 기준은 제외.) "
+    "구현 세부 사항이 정본에서 생략된 것은 누락·불일치로 보지 않고 PASS야. "
+    "실제 코드와 모순되지 않는 구현 세부 사항 과잉 수록도 차단하지 말고 PASS 설명의 '참고 조언:' 아래에 교정 권고로 적어."
 )
 
 
@@ -75,10 +95,8 @@ def review_problem(base_sha: str, local_sha: str, remote_sha: str) -> str | None
         if not needs_review(commit_sha):
             continue
         path = result_path(commit_sha)
-        retry_instruction = (
-            f"원인을 확인한 뒤 python3 canvas-trace/hooks/post_commit.py --retry {commit_sha}"
-            "를 실행하고 다시 push하세요."
-        )
+        retry_command = f"python3 canvas-trace/hooks/post_commit.py --retry {commit_sha}"
+        retry_instruction = f"원인을 확인한 뒤 {retry_command}를 실행하고 다시 push하세요."
         with open_review_lock(path) as lock:
             if not wait_for_review(lock, commit_sha):
                 return (
@@ -96,6 +114,12 @@ def review_problem(base_sha: str, local_sha: str, remote_sha: str) -> str | None
             return f"{commit_sha}: 정본 검토 이유가 기록되지 않았습니다."
         if status == "update_required":
             return f"{commit_sha}: 정본 갱신이 아직 필요합니다. {reason}"
+        if status == "inconclusive":
+            return (
+                f"{commit_sha}: 정본 검토 판단이 보류되었습니다. {reason} "
+                "문서 모순이면 해당 커밋을 수정(HEAD는 git commit --amend, 이전 커밋은 rebase 후 후속 커밋·정본 연결 재검증)하고, "
+                f"일시적 읽기 불가나 오판이면 {retry_command}를 실행한 뒤 다시 push하세요."
+            )
         if status == "failed":
             return f"{commit_sha}: 정본 검토에 실패했습니다. {reason} {retry_instruction}"
         if status == "updated":

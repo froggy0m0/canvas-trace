@@ -82,8 +82,12 @@ if mode == "no_update":
     print("정본 갱신이 필요하지 않습니다.")
     sys.exit(0)
 if mode == "fail":
+    print("INVALID")
+    print("검토 형식이 잘못됐습니다.")
+    sys.exit(0)
+if mode == "inconclusive":
     print("INCONCLUSIVE")
-    print("근거가 부족해 검토에 실패했습니다.")
+    print("캔버스 내 기준이 서로 충돌합니다.")
     sys.exit(0)
 sys.exit(1)
 """
@@ -174,13 +178,14 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
 
         prompt = run_prompt.call_args.args[0]
         self.assertEqual(re.findall(r"^\d+\. .+$", prompt, re.MULTILINE), [
-            "1. 캔버스 요구사항과 입출력 계약",
-            "2. 예외·종료 조건·적용 범위",
+            "1. 캔버스 요구사항과 명세",
+            "2. 정책적 예외·종료 조건·적용 범위",
             "3. 현행 정본의 누락·충돌과 근거",
         ])
         self.assertIn("커밋 스냅샷(`git diff`/`git show`)의 정적 읽기 대조만 수행", prompt)
         self.assertIn("코드 실행이나 임의 퍼징·반복 실험은 하지 마", prompt)
-        self.assertIn("첫 위반에서 멈추지 말고 세 항목을 모두 확인해 모든 위반을 한 번에 보고", prompt)
+        self.assertIn("첫 위반에서 멈추지 말고 세 항목을 모두 확인해 모든 위반과 보류를 한 번에 보고", prompt)
+        self.assertIn("위반 위치(코드 또는 문서)·대조 결과", prompt)
         self.assertNotIn("보안·데이터 무결성 피해", prompt)
 
     def test_pre_push_prompt_distinguishes_contract_violations_from_advice(self) -> None:
@@ -191,21 +196,85 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
             pre_push.validate_change("base", "head")
 
         prompt = run_prompt.call_args.args[0]
+        self.assertIn("심각도 순위(MISMATCH > INCONCLUSIVE > PASS)", prompt)
+        self.assertIn("A의 기존 유효 정본·선행 캔버스(이번 변경으로 대체되지 않은 항목)와 A에서 C까지의 캔버스 결정", prompt)
+        self.assertIn("추가·변경·삭제", prompt)
+        self.assertIn("구현 세부 사항이 정본에서 생략된 것은 누락·불일치로 보지 않고 PASS", prompt)
+        self.assertIn("비충돌 구현 세부 사항 과잉 수록", prompt)
         mismatch = next(line for line in prompt.splitlines() if line.startswith("MISMATCH는"))
-        self.assertIn("코드·캔버스·정본이 명백히 충돌", mismatch)
-        self.assertIn("일반적인 실행 환경과 정상 입력 범위에서 명시된 계약 위반", mismatch)
-        advice = next(line for line in prompt.splitlines() if line.startswith("적용되는 기준이 충족되면 PASS"))
+        self.assertIn("코드 위반, 캔버스 명세 누락·불일치, 또는 근거 없는 정본 정책 추가·변경·삭제", mismatch)
+        advice = next(line for line in prompt.splitlines() if line.startswith("확정된 위반과 보류가 모두 없으면 PASS"))
         self.assertIn("문서에 명시적 요구가 없는 비표준 실행 환경이나 극단적 경계 가정은 차단 근거로 삼지 마", advice)
-        self.assertIn("범위 확장 제안·정본 표현 보강은 PASS 설명의 '참고 조언:'", advice)
+        self.assertIn("PASS 설명의 '참고 조언:'", advice)
+
+    def test_post_commit_prompt_and_workflow_doc_align_on_canonical_authoring_boundary(self) -> None:
+        captured: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                subprocess.run(["git", "checkout", "-b", "feat/prompt-check"], check=True, capture_output=True)
+                (work / "app.py").write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: app"], check=True, capture_output=True)
+                rc = post_commit.main(
+                    [],
+                    run_cli=lambda prompt, timeout=128: (captured.append(prompt), "NO_UPDATE\n테스트 확인")[1],
+                )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(captured), 1)
+        prompt = captured[0]
+        self.assertIn("명세와 구현 세부 사항을 구분", prompt)
+        self.assertIn("구현 세부 사항은 적지 마", prompt)
+        self.assertIn("기계적 꼬리표를 달지 마", prompt)
+        self.assertIn("코드에만 있는 새 정책을 정본에 승격하지 마", prompt)
+        self.assertIn("코드↔캔버스 불일치가 있어도 정본 초안에는 캔버스에 승인된 명세를 반영", prompt)
+        self.assertIn("근거 · [캔버스 파일명](../canvases/상대경로) (REASONS 번호·주제)", prompt)
+        self.assertNotIn("코드에서 관찰한 동작과 명시된 기준을 구분", prompt)
+
+        workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
+        for heading in ("## 공통 가독성·문체 가이드", "#### 정본 작성 기준", "### 검증 및 교차검토 판정 기준"):
+            self.assertIn(heading, workflow_text)
+        self.assertIn("`MISMATCH` > `INCONCLUSIVE` > `PASS`", workflow_text)
+        self.assertIn("추가·변경·삭제", workflow_text)
+        self.assertIn("`pre-push` 출력은 이 단계 서브에이전트에 미리 넘기지 않고", workflow_text)
+        self.assertIn("PR 제목·본문과 실제 커밋의 명백한 불일치 및 `file://` 등 로컬 경로 링크 잔존도 차단 대상", workflow_text)
+        self.assertNotIn("캔버스·코드에 없는", workflow_text)
+
+        with (
+            patch.dict(os.environ, {"CANVAS_TRACE_PRE_PUSH_REVIEWER": "codex"}),
+            patch.object(cli_chatgpt, "run_prompt", return_value="PASS") as run_prompt,
+        ):
+            pre_push.validate_change("base", "head")
+        self.assertIn("NO_UPDATE로 기록해 pre-push에 맡겨", prompt)
+        self.assertIn("A의 기존 정본·선행 캔버스(`git show A:...`)와 A→C의 캔버스 결정", run_prompt.call_args.args[0])
 
     def test_pre_push_pass_prints_advice_to_stderr(self) -> None:
-        output = io.StringIO()
-        with contextlib.redirect_stderr(output):
-            status = pre_push.check_validation(
-                lambda *_: "PASS\n참고 조언: 정본 문구를 보강할 수 있습니다.", "base", "head",
-            )
-        self.assertEqual(status, 0)
-        self.assertEqual(output.getvalue(), "참고 조언: 정본 문구를 보강할 수 있습니다.\n")
+        cases = (
+            ("PASS\n1. 충족\n2. 충족\n3. 충족", False),
+            ("PASS\n1. 충족\n2. 충족\n3. 충족\n참고 조언: 없음", False),
+            ("PASS\n1. 충족\n2. 충족\n3. 충족\n참고 조언: - 없음", False),
+            ("PASS\n1. 충족\n2. 충족\n3. 충족\n**참고 조언:**\n- 해당 없음.", False),
+            ("PASS\n1. 충족\n2. 충족\n3. 충족\n**참고 조언:**\n- **없음**", False),
+            ("PASS\n참고 조언:\n- 해당 없음.\n\n### 다음 섹션\n- 다른 내용", False),
+            ("PASS\n참고 조언: 정본 문구를 보강할 수 있습니다.", True),
+            ("PASS\n참고 조언:\n1. 정본을 간결하게 정리하세요.", True),
+            ("PASS\n1. 충족\n### 참고 조언\n**표현 보강**: 계산 세목은 정본에서 줄일 수 있습니다.", True),
+            ("PASS\n- 참고 조언: 없음\n\n**참고 조언:**\n- 계산 세목은 정본에서 줄일 수 있습니다.", True),
+        )
+        for response, expect_header in cases:
+            with self.subTest(response=response):
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output):
+                    status = pre_push.check_validation(lambda *_: response, "base", "head")
+                self.assertEqual(status, 0)
+                text = output.getvalue()
+                if expect_header:
+                    self.assertTrue(
+                        text.startswith("[pre-push] PASS (참고 조언 포함 — 최종 보고 하단에 첨부 필요)\n")
+                    )
+                else:
+                    self.assertNotIn("참고 조언 포함", text)
+                self.assertIn(response.partition("\n")[2], text)
 
     def test_pre_push_blocks_mismatch_inconclusive_and_timeout(self) -> None:
         cases = (
@@ -517,11 +586,115 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
             self.assertTrue(result_file.is_file(), "post-merge must record failed JSON for the new merge commit")
             record = json.loads(result_file.read_text(encoding="utf-8"))
             self.assertEqual(record["status"], "failed")
-            self.assertIn("근거가 부족해 검토에 실패했습니다.", record["reason"])
+            self.assertIn("유효한 정본 검토 판정과 이유를 반환하지 않았습니다.", record["reason"])
 
             push = subprocess.run(["git", "push", "origin", "feat/b"], cwd=work, env=fail_env, capture_output=True, text=True)
             self.assertNotEqual(push.returncode, 0)
             self.assertIn("--retry", push.stderr)
+
+    def test_post_commit_inconclusive_records_separate_status_guides_recovery_and_followup_commit_pushes(self) -> None:
+        template = extract_canvas_template()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "review-cli.log"
+            inconclusive_env = create_mock_review_clis(base / "bin_inc", log_file, review_mode="inconclusive")
+            ok_env = create_mock_review_clis(base / "bin_ok", log_file, review_mode="no_update")
+
+            with contextlib.chdir(work):
+                subprocess.run(["git", "checkout", "-b", "feat/inc"], check=True, capture_output=True)
+                (work / "app.py").write_text("v = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(
+                    ["git", "commit", "--no-verify", "-m", "feat: wip"],
+                    env=inconclusive_env, check=True, capture_output=True,
+                )
+                sha_inc = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                base_sha = subprocess.check_output(["git", "rev-parse", "main"], text=True).strip()
+                rec = json.loads(canonical_review.result_path(sha_inc).read_text(encoding="utf-8"))
+                self.assertEqual(rec["status"], "inconclusive")
+
+                # Direct post_commit invocation on INCONCLUSIVE must return 1 and keep status="inconclusive".
+                canonical_review.result_path(sha_inc).unlink()
+                rc = post_commit.main(
+                    [],
+                    run_cli=lambda prompt, timeout=128: "INCONCLUSIVE\n캔버스 1번과 2번 기준이 충돌합니다.",
+                )
+                self.assertEqual(rc, 1)
+                rec2 = json.loads(canonical_review.result_path(sha_inc).read_text(encoding="utf-8"))
+                self.assertEqual(rec2["status"], "inconclusive")
+
+                problem = canonical_review.review_problem(base_sha, sha_inc, "0" * 40)
+                assert problem is not None
+                self.assertIn("판단이 보류되었습니다", problem)
+                self.assertIn("git commit --amend", problem)
+                self.assertIn("rebase", problem)
+                self.assertIn("--retry", problem)
+                self.assertNotIn("원인을 확인한 뒤 python3", problem)
+
+                # Simulate transient misjudgment recovered via --retry
+                retry_rc = post_commit.main(
+                    ["--retry", sha_inc],
+                    run_cli=lambda prompt, timeout=128: "NO_UPDATE\n코드 단독 WIP 커밋으로 정본 미갱신",
+                )
+                self.assertEqual(retry_rc, 0)
+
+                # Follow-up commit adds canvas and creates a canonical commit via UPDATE_NEEDED, then push passes.
+                canvas = work / "canvas-trace" / "knowledge" / "canvases" / "2026-12-15_wip.md"
+                canvas.parent.mkdir(parents=True, exist_ok=True)
+                canvas.write_text(template, encoding="utf-8")
+                subprocess.run(["git", "add", str(canvas)], check=True)
+                subprocess.run(
+                    ["git", "commit", "-m", "docs: add canvas"],
+                    env=ok_env, check=True, capture_output=True,
+                )
+                followup_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                canonical_doc = (
+                    "---\ntype: Canonical\ntitle: WIP 명세\ndescription: 후속 커밋 정본 갱신 테스트\n---\n\n"
+                    "- 명세 기준.\n\n근거 · [2026-12-15_wip.md](../canvases/2026-12-15_wip.md) (REASONS 1)\n"
+                )
+                proposal = json.dumps({
+                    "reason": "후속 캔버스 명세 반영",
+                    "files": {"canvas-trace/knowledge/canonical/wip.md": canonical_doc},
+                })
+                # Re-run follow-up commit as UPDATE_NEEDED after clearing cached no_update to exercise canonical commit + push.
+                canonical_review.result_path(followup_sha).unlink()
+                upd_rc = post_commit.main(
+                    [],
+                    run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{proposal}",
+                )
+                self.assertEqual(upd_rc, 0)
+                upd_rec = json.loads(canonical_review.result_path(followup_sha).read_text(encoding="utf-8"))
+                self.assertEqual(upd_rec["status"], "updated")
+                push = subprocess.run(["git", "push", "-u", "origin", "feat/inc"], env=ok_env, capture_output=True, text=True)
+                self.assertEqual(push.returncode, 0, msg=push.stderr)
+
+            # Also verify post-merge inconclusive blocks push with inconclusive status.
+            work2, _ = init_repo_with_bare(base / "sub")
+            install_bundled_hooks(work2)
+            subprocess.run(["git", "checkout", "-b", "feat/m"], cwd=work2, check=True, capture_output=True)
+            (work2 / "f.py").write_text("a = 1\n", encoding="utf-8")
+            c2 = work2 / "canvas-trace" / "knowledge" / "canvases" / "2026-12-15_m.md"
+            c2.parent.mkdir(parents=True, exist_ok=True)
+            c2.write_text(template, encoding="utf-8")
+            subprocess.run(["git", "add", "f.py", str(c2)], cwd=work2, check=True)
+            subprocess.run(["git", "commit", "-m", "feat: m"], cwd=work2, env=ok_env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "-u", "origin", "feat/m"], cwd=work2, env=ok_env, check=True, capture_output=True)
+            subprocess.run(["git", "checkout", "main"], cwd=work2, check=True, capture_output=True)
+            (work2 / "m2.py").write_text("m = 2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "m2.py"], cwd=work2, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-m", "m2"], cwd=work2, env=ok_env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "--no-verify", "origin", "main"], cwd=work2, env=ok_env, check=True, capture_output=True)
+            subprocess.run(["git", "checkout", "feat/m"], cwd=work2, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--no-edit", "origin/main"], cwd=work2, env=inconclusive_env, check=True, capture_output=True)
+            merge_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work2, text=True).strip()
+            with contextlib.chdir(work2):
+                merge_rec = json.loads(canonical_review.result_path(merge_sha).read_text(encoding="utf-8"))
+            self.assertEqual(merge_rec["status"], "inconclusive")
+            push2 = subprocess.run(["git", "push", "origin", "feat/m"], cwd=work2, env=inconclusive_env, capture_output=True, text=True)
+            self.assertNotEqual(push2.returncode, 0)
+            self.assertIn("판단이 보류되었습니다", push2.stderr)
 
     def test_post_merge_skips_fast_forward_and_squash_merges(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
