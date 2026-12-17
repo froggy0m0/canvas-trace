@@ -78,7 +78,8 @@ class RecordReviewTests(unittest.TestCase):
                 self.assertEqual(stdout.getvalue().splitlines(), [
                     "[PR 검토] #42 canvas-trace/cross-review-main success: https://example.invalid/check/1",
                     "[PR 검토] 다음 단계: 검토 결과를 채팅(사전 승인 시 새 PR 댓글 1건)으로 공유하고 "
-                    "사람에게 최종 squash 병합 판단을 인계하세요.",
+                    "사람에게 최종 squash 병합 판단을 인계하세요. "
+                    "(pre-push 참고 조언이나 교차검토 중 비차단 제안이 있으면 최종 보고 하단에 '참고 조언'으로 포함하세요.)",
                 ])
         self.assertEqual(self.github.writes(), ["POST"])
         self.assertEqual(self.github.calls[1], ("GET", "repos/owner/repo/pulls/42"))
@@ -127,7 +128,8 @@ class RecordReviewTests(unittest.TestCase):
                 self.assertEqual(self.record(stdout=stdout, verdict=verdict), 1)
                 self.assertEqual(stdout.getvalue().splitlines(), [
                     f"[PR 검토] #42 canvas-trace/cross-review-main {conclusion}: https://example.invalid/check/1",
-                    "[PR 검토] 다음 단계: 검토·기록 결과와 다음 조치를 공유하고 병합 단계로 넘기지 마세요.",
+                    "[PR 검토] 다음 단계: 검토·기록 결과와 다음 조치를 공유하고 병합 단계로 넘기지 마세요. "
+                    "(pre-push 참고 조언이나 교차검토 중 비차단 제안이 있으면 최종 보고 하단에 '참고 조언'으로 포함하세요.)",
                 ])
                 self.assertEqual(self.github.writes(), ["POST", "PATCH"])
                 self.assertEqual(self.github.runs[0]["conclusion"], conclusion)
