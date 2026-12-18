@@ -18,7 +18,9 @@ disable-model-invocation: true
    - **실행 파일 배치:** 동봉된 `assets/canvas-trace/record_review.py`와 `WORKFLOW.md`를 대상 저장소의 `canvas-trace/`에 복사한다. 기존 파일과 내용이 다르면 덮어쓰지 않고 해당 경로를 보고한다.
    - **OKF 초기 인덱스 준비 (`canvas-trace/knowledge/index.md`):** 대상 저장소에 `canvas-trace/knowledge/index.md`나 기존 `knowledge/` 파일이 이미 있으면 덮어쓰지 않고 그대로 보존한다. `index.md`가 없을 때만 아래 「OKF 초기 인덱스 템플릿」으로 최소 `index.md`를 생성한다. (예시 정본을 실제 정책처럼 배포하거나 빈 디렉터리를 억지로 커밋하지 않는다.)
    - **`AGENTS.md` 포인터 반영:** 아래 「AGENTS.md 워크플로 포인터 반영」 절차에 따라 대상 저장소 `AGENTS.md`에 짧은 라우팅 포인터만 한 번 추가한다. 상세 절차는 `canvas-trace/WORKFLOW.md` 한 곳에서 관리한다.
-   - **후속 GitHub 연결 (대상 저장소 확정 후):** 비공개 GitHub App 설치, 인증 파일 배치, 첫 Check Run 확인과 Ruleset 연결·병합 시험은 적용할 실제 저장소가 정해진 뒤 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「GitHub 병합 검사 연결」 절차를 따른다.
+   - **후속 GitHub 연결 (대상 저장소 확정 후):** 적용할 실제 저장소가 정해진 뒤 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「GitHub 병합 검사 연결」 절차를 따른다.
+     - **포함 범위:** 비공개 GitHub App 설치, 인증 파일 배치, 첫 Check Run 확인, 저장소 squash 병합 전용·기본 커밋 메시지(`PR_TITLE`·`BLANK`) 설정, Ruleset 연결·병합 시험
+     - **원격 부재·권한 부족 시:** 로컬 설치와 검증을 계속하고 원격 설정 미실시로 보고한다.
 6. 신규 설치 파일을 커밋하고 푸시한 뒤 가이드 2단계에 따라 마지막으로 `core.hooksPath`를 연결한다. 같은 훅이 이미 연결되어 있으면 기존 설정을 사용한다.
 7. 이번 실행을 위해 만든 임시 작업 저장소와 로컬 베어 저장소에서 가이드의 로컬 검증을 수행한다. 검증 결과와 관계없이 생성한 두 저장소를 정리하고, 대상 저장소의 연결 상태와 실제로 확인한 시험 결과를 보고한다.
    - **임시 저장소에서 검증하는 범위:** 로컬 훅(`pre-commit` 코드 단독 커밋 차단 및 유효 캔버스 포함 커밋 통과, `post-commit`·`post-merge` 정본 갱신 결과 기록, `pre-push` 검증 통과)과 로컬 베어 저장소로의 실제 `push` 성공까지만 확인한다.

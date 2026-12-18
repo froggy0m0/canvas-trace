@@ -502,6 +502,12 @@ canvas-trace/knowledge/
 
 ### 구현 완료 및 추후 보완 항목
 
+- **Squash 병합 인계:**
+  - **배경:** GitHub 웹 squash 병합의 기본 본문 옵션 중 `PR_BODY`는 길고 `COMMIT_MESSAGES`는 정본 자동 커밋 등이 섞여 `git log` 탐색 인덱스로 쓰기 어렵다.
+  - **저장소 설정:** 대상 GitHub 저장소는 squash 병합만 허용하고 기본 커밋 제목을 `PR_TITLE`, 본문을 `BLANK`로 고정한다.
+  - **통과 시 인계:** 교차검토가 `success`면 최종 보고에 사람이 웹 병합 화면의 커밋 본문에 붙여 넣을 1~4줄 불릿 인덱스 요약(`text` 코드 블록)을 포함한다.
+  - **`Ref:` 표기:** 관련 이슈·선행 PR이 있을 때만 빈 줄 뒤 `Ref: ...`를 추가한다. 현재 PR 번호는 제목 `(#번호)`에 자동 부착되므로 생략한다.
+  - **미통과 시:** `success`가 아닌 경우(검토 실패·판단 불가·기록 오류 등)에는 인덱스 요약을 생략한다.
 - **구현 완료:** Python `pre-commit` 규격 검사(`index.md` 예외 포함), `post-commit`·`post-merge` Gemini(`agy --print`) 정본 갱신(OKF YAML 검증·`index.md` 자동 등록·128초 타임아웃·`inconclusive` 상태 분리), `pre-push` 내용 검증(기본 `codex`·`gemini` 전환 지원·`참고 조언` 헤더 강조), `push_work.py`·`open_pr.py`(`DRAFT_REQUIRED` 2단계 핸드오프·로컬 링크 차단)·`record_review.py`(`canvas-trace/cross-review-main` 분리·`참고 조언` 리마인더) 연결, 실패·재시도(`--retry`) 절차, `skills/setup-canvas-trace/assets/canvas-trace/` 단일 원본 통일(개발 저장소 내 이중 보관 제거)
 - **정본 작성·검증 기준 개편 (실전 피드백 반영):**
   - **배경:** 실전 적용 PR에서 `post_commit.py`와 `pre_push.py`가 동일한 `APPLICABLE_CRITERIA`("코드에서 관찰한 동작과 명시된 기준을 구분하고...")를 공유한 결과, 정본에 내부 함수명·중간 반올림 수식·라이브러리 호출 인자 등 구현 세부 사항이 `(코드에서 관찰한 동작)` 꼬리표와 함께 역설계되어 가독성이 무너졌다. 또한 `INCONCLUSIVE`가 `failed`로 뭉뚱그려져 `--retry` 안내가 어긋났고, `참고 조언`이 최종 보고에서 빠지기 쉬웠다.

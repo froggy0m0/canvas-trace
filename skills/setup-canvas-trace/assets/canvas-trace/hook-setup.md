@@ -166,8 +166,12 @@
 
 > 개인 GitHub Free 요금제에서는 공개(Public) 저장소에만 Ruleset을 적용할 수 있으며, 비공개(Private) 저장소에 적용하려면 GitHub Pro 등 지원 요금제가 필요하다.
 
-대상 저장소의 `main` 브랜치 Ruleset에 아래 규칙을 설정한다.
+대상 저장소의 병합 기본값과 `main` 브랜치 Ruleset을 아래 순서대로 설정한다.
 
+* **저장소 병합 방식·기본 커밋 메시지 설정:** `<OWNER>/<REPO>`를 대상 저장소에 맞게 바꿔 실행하고, 응답 JSON으로 다섯 값이 기대대로 반영되었는지 확인한다. 원격 저장소 설정 변경 권한이 부족해 실패하면 원격 설정 미실시와 사유를 보고한다.
+  ```sh
+  gh api -X PATCH 'repos/<OWNER>/<REPO>' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=BLANK --jq '{allow_squash_merge, allow_merge_commit, allow_rebase_merge, squash_merge_commit_title, squash_merge_commit_message}'
+  ```
 * **병합 방식 및 보호:** PR 필수, `squash` 병합만 허용, 강제 푸시 차단, 대상 브랜치 최신화(Strict)를 활성화한다.
 * **승인 수:** 승인 가능한 사람이 한 명인 저장소는 자가 승인이 불가능하므로 `required_approving_review_count: 0`으로 설정한다. 본인이 웹 UI에서 검토한 뒤 squash 병합한다. 2인 이상 협업으로 전환하면 `1` 이상으로 올려 다른 사람의 승인을 필수로 한다.
 * **필수 상태 검사:** `canvas-trace/cross-review-main`을 필수 검사로 추가하고 검사 출처를 설치한 GitHub App으로 지정한다.
@@ -175,7 +179,7 @@
 
 > 앱을 검사 출처로 선택할 수 없으면 1단계의 앱 권한과 3단계의 최근 검사 기록 발행을 다시 확인한다.
 
-* **완료 기준:** `main` Ruleset이 활성화되고 `canvas-trace/cross-review-main`의 검사 출처가 설치한 앱으로 지정되어 있다.
+* **완료 기준:** 저장소 병합 설정이 `squash` 전용 및 `PR_TITLE`·`BLANK`로 조회되고, `main` Ruleset이 활성화되며 `canvas-trace/cross-review-main`의 검사 출처가 설치한 앱으로 지정되어 있다.
 
 ### 5. 첫 실제 GitHub 연결 검증 테스트 케이스 (TC)
 
@@ -217,12 +221,15 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 * **준비 상태:** 웹 병합 확인용 PR(`PR-3W`)과 CLI 병합 확인용 별도 PR(`PR-3C`)을 각각 열어 둔다. (TC-2에서 다른 출처의 검사를 발행한 커밋은 재사용하지 않는다.)
 * **실행:**
   1. `PR-3W`가 최신 `main`을 포함하고 있는지 확인한 뒤, 현재 커밋의 교차검토와 지정 앱(`record_review.py`)의 `canvas-trace/cross-review-main` 성공 기록을 완료한다.
-  2. GitHub 웹의 `PR-3W` 병합 방식 선택지에서 `squash`만 허용되는지 확인하고, 웹에서 `squash` 병합을 실행한다.
+  2. 사람이 GitHub 웹의 `PR-3W` 병합 화면에서 아래 세 가지를 직접 확인한 뒤, 최종 보고의 인덱스 요약을 커밋 본문에 붙여 넣어 `squash` 병합을 실행한다.
+     * 병합 방식 선택지에 `squash`만 허용됨
+     * 기본 커밋 제목이 PR 제목(`PR_TITLE`)으로 채워짐
+     * 기본 커밋 본문이 비어 있음(`BLANK`)
   3. `PR-3W` 병합으로 `PR-3C`가 `main`보다 뒤처진 경우에만 `PR-3C` 브랜치에 최신 `main`을 반영한다.
   4. `PR-3C`가 최신 `main`을 포함한 상태인지 확인하고, 현재 커밋의 교차검토와 지정 앱의 `canvas-trace/cross-review-main` 성공 기록을 완료한다.
   5. CLI에서 `gh pr merge <PR-3C 번호> --squash`를 실행한다.
 * **기대 결과:**
-  * `PR-3W`는 웹에서 `squash` 방식만 선택 가능하며 정상 병합된다.
+  * `PR-3W`는 웹에서 `squash` 방식만 선택 가능하고 기본 제목(`PR_TITLE`)·빈 본문(`BLANK`)으로 표시되며 정상 병합된다.
   * `PR-3C`는 CLI에서 `gh pr merge --squash`로 정상 병합된다.
 
 #### TC-4. 선행 병합 후 Strict 차단 및 최신화·재검증 후 병합 허용 (웹·CLI)
