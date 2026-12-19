@@ -75,6 +75,25 @@ def review_commit(
     return int(status not in ("updated", "no_update"))
 
 
+def _is_completed_result(result: object, commit_sha: str) -> bool:
+    if not isinstance(result, dict):
+        return False
+    status = result.get("status")
+    reason = result.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return False
+    if status == "no_update":
+        return True
+    if status == "updated":
+        canonical_sha = result.get("canonical_sha")
+        return (
+            isinstance(canonical_sha, str)
+            and len(canonical_sha) == len(commit_sha)
+            and all(digit in "0123456789abcdef" for digit in canonical_sha)
+        )
+    return False
+
+
 def process_commit(
     commit_sha: str,
     *,
@@ -99,7 +118,7 @@ def process_commit(
                 previous = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 previous = None
-            if isinstance(previous, dict) and previous.get("status") in ("updated", "no_update"):
+            if _is_completed_result(previous, commit_sha):
                 print(f"[{source_label}] 이 커밋의 정본 검토가 이미 완료됐습니다.", file=sys.stderr)
                 return 0
         return review_commit(commit_sha, source_label=source_label, run_cli=run_cli, timeout=timeout)
@@ -118,11 +137,26 @@ def main(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{retry or 'HEAD'}^{{commit}}"],
         text=True,
     ).strip()
-    if retry and subprocess.run(
-        ["git", "merge-base", "--is-ancestor", commit_sha, "HEAD"]
-    ).returncode:
-        print("[post-commit] 현재 브랜치 이력에 없는 커밋입니다.", file=sys.stderr)
-        return 1
+    if retry:
+        head_sha = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "HEAD^{commit}"],
+            text=True,
+        ).strip()
+        if commit_sha != head_sha:
+            if subprocess.run(
+                ["git", "merge-base", "--is-ancestor", commit_sha, head_sha]
+            ).returncode:
+                print("[post-commit] 현재 브랜치 이력에 없는 커밋입니다.", file=sys.stderr)
+            else:
+                retry_command = f"python3 canvas-trace/hooks/post_commit.py --retry {commit_sha}"
+                print(
+                    f"[post-commit] 현재 HEAD({head_sha})가 {commit_sha}가 아니므로 바로 재시도할 수 없습니다. "
+                    f"후속 작업과 커밋을 별도 브랜치 등으로 보존한 뒤 작업 브랜치에서 {commit_sha}를 현재 HEAD로 만들어 "
+                    f"{retry_command}를 실행하고, 복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) "
+                    "후속 소스 커밋을 다시 적용·검증하세요.",
+                    file=sys.stderr,
+                )
+            return 1
 
     return process_commit(
         commit_sha,

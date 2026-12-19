@@ -322,7 +322,124 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
                     self.assertEqual(pre_push.main(run_validation=validate), 1)
                 validate.assert_not_called()
                 self.assertIn(f"{earlier}: 정본 검토에 실패했습니다.", stderr.getvalue())
+                self.assertIn("후속 커밋이 쌓여 바로 재시도할 수 없습니다.", stderr.getvalue())
+                self.assertIn("복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에)", stderr.getvalue())
                 self.assertIn(f"--retry {earlier}", stderr.getvalue())
+
+    def test_retry_rejects_non_head_ancestor_without_calling_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                subprocess.run(["git", "checkout", "-b", "feat/work"], check=True, capture_output=True)
+                commits = []
+                for value in (1, 2):
+                    (work / "app.py").write_text(f"value = {value}\n", encoding="utf-8")
+                    subprocess.run(["git", "add", "app.py"], check=True)
+                    subprocess.run(["git", "commit", "-m", f"work {value}"], check=True, capture_output=True)
+                    commits.append(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+                earlier, tip = commits
+                canonical_review.save_result(earlier, "failed", "원래 실패 사유")
+
+                run_cli = Mock(return_value="NO_UPDATE\n갱신 불필요")
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    rc = post_commit.main(["--retry", earlier], run_cli=run_cli)
+                self.assertEqual(rc, 1)
+                run_cli.assert_not_called()
+                self.assertIn(f"현재 HEAD({tip})가 {earlier}가 아니므로 바로 재시도할 수 없습니다.", stderr.getvalue())
+                self.assertIn(f"--retry {earlier}", stderr.getvalue())
+                self.assertIn("복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에)", stderr.getvalue())
+                saved = json.loads(canonical_review.result_path(earlier).read_text(encoding="utf-8"))
+                self.assertEqual(saved, {"status": "failed", "reason": "원래 실패 사유"})
+
+                subprocess.run(["git", "checkout", "-b", "feat/other", "main"], check=True, capture_output=True)
+                (work / "other.py").write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "other.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "other"], check=True, capture_output=True)
+                other_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                subprocess.run(["git", "checkout", "feat/work"], check=True, capture_output=True)
+
+                stderr_unrelated = io.StringIO()
+                with contextlib.redirect_stderr(stderr_unrelated):
+                    rc_unrelated = post_commit.main(["--retry", other_sha], run_cli=run_cli)
+                self.assertEqual(rc_unrelated, 1)
+                run_cli.assert_not_called()
+                self.assertIn("현재 브랜치 이력에 없는 커밋입니다.", stderr_unrelated.getvalue())
+
+    def test_pre_push_guidance_distinguishes_head_and_push_tip_for_failed_and_inconclusive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                subprocess.run(["git", "checkout", "-b", "feat/work"], check=True, capture_output=True)
+                commits = []
+                for value in (1, 2):
+                    (work / "app.py").write_text(f"value = {value}\n", encoding="utf-8")
+                    subprocess.run(["git", "add", "app.py"], check=True)
+                    subprocess.run(["git", "commit", "-m", f"work {value}"], check=True, capture_output=True)
+                    commits.append(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+                earlier, tip = commits
+                canonical_review.save_result(earlier, "inconclusive", "근거 충돌")
+                canonical_review.save_result(tip, "no_update", "갱신 불필요")
+
+                # (a) HEAD == tip, earlier is inconclusive
+                problem_inc = canonical_review.review_problem(base_sha, tip, "0" * 40)
+                self.assertIsNotNone(problem_inc)
+                self.assertIn("문서 모순이면", problem_inc)
+                self.assertIn("일시적 읽기 불가나 오판이면 후속 작업과 커밋을 보존한 뒤", problem_inc)
+                self.assertIn(f"--retry {earlier}", problem_inc)
+
+                # (b) HEAD == earlier != tip (checked out earlier while pushing tip)
+                subprocess.run(["git", "checkout", earlier], check=True, capture_output=True)
+                canonical_review.save_result(earlier, "failed", "일시 실패")
+                problem_at_earlier = canonical_review.review_problem(base_sha, tip, "0" * 40)
+                self.assertIsNotNone(problem_at_earlier)
+                self.assertIn(f"현재 HEAD에서 python3 canvas-trace/hooks/post_commit.py --retry {earlier}를 실행해 복구한 뒤", problem_at_earlier)
+
+                # (c) HEAD == other_tip != tip (pushing tip while on another branch)
+                subprocess.run(["git", "checkout", "-b", "feat/other", "main"], check=True, capture_output=True)
+                (work / "other.py").write_text("y = 2\n", encoding="utf-8")
+                subprocess.run(["git", "add", "other.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "other"], check=True, capture_output=True)
+                other_tip = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                canonical_review.save_result(earlier, "no_update", "갱신 불필요")
+                canonical_review.save_result(tip, "failed", "끝 커밋 실패")
+                problem_other_branch = canonical_review.review_problem(base_sha, tip, "0" * 40)
+                self.assertIsNotNone(problem_other_branch)
+                self.assertIn(f"현재 HEAD({other_tip})가 {tip}가 아니므로 작업 브랜치를 체크아웃해", problem_other_branch)
+
+    def test_retry_recovers_corrupted_completed_result_missing_reason_or_canonical_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                subprocess.run(["git", "checkout", "-b", "feat/corrupt"], check=True, capture_output=True)
+                (work / "app.py").write_text("value = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "work 1"], check=True, capture_output=True)
+                head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                # 1. no_update with empty reason
+                canonical_review.save_result(head_sha, "no_update", "")
+                problem = canonical_review.review_problem(base_sha, head_sha, "0" * 40)
+                self.assertIsNotNone(problem)
+                self.assertIn("정본 검토 이유가 기록되지 않았습니다.", problem)
+                self.assertIn(f"--retry {head_sha}", problem)
+
+                rc = post_commit.main(["--retry", head_sha], run_cli=lambda *_, **__: "NO_UPDATE\n정상 사유")
+                self.assertEqual(rc, 0)
+                self.assertIsNone(canonical_review.review_problem(base_sha, head_sha, "0" * 40))
+
+                # 2. updated with invalid canonical_sha
+                canonical_review.save_result(head_sha, "updated", "갱신됨", canonical_sha="invalid")
+                problem_sha = canonical_review.review_problem(base_sha, head_sha, "0" * 40)
+                self.assertIsNotNone(problem_sha)
+                self.assertIn("정본 커밋 SHA가 기록되지 않았습니다.", problem_sha)
+                self.assertIn(f"--retry {head_sha}", problem_sha)
+
+                rc2 = post_commit.main(["--retry", head_sha], run_cli=lambda *_, **__: "NO_UPDATE\n재검토 완료")
+                self.assertEqual(rc2, 0)
+                self.assertIsNone(canonical_review.review_problem(base_sha, head_sha, "0" * 40))
 
     def test_retry_from_subdirectory_updates_canonical_without_bytecode_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

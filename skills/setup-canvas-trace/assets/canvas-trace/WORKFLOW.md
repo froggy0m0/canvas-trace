@@ -53,9 +53,10 @@ tags: [주제]
 * **자동 정본 검토:** 코드·캔버스를 커밋하면 `post-commit` 훅이 Gemini CLI(`agy --print`)로 정본 갱신 필요 여부를 검토한다.
   * **검토 결과 기록:** 검토 결과는 `.git/canvas-trace/canonical-update/<커밋-SHA>.json`에 저장한다.
   * **정본 커밋·인덱스 등록:** 갱신이 필요하면 OKF 규격(`type: Canonical`, `title`, `description`)을 검증한 뒤 별도 정본 커밋을 생성하고, 신규 정본은 `canvas-trace/knowledge/index.md`의 `## 등록된 정본` 목록에 상대 링크를 자동 등록한다.
+  * **순차 커밋 원칙:** 정본 검토 대상인 이전 커밋이라면 검토가 `updated` 또는 `no_update`로 완료된 것을 확인한 뒤 다음 커밋을 실행한다. 정본 검토가 실패(`failed`·`inconclusive`)한 채 후속 커밋을 쌓으면 복구할 커밋이 `HEAD`가 아니므로 `--retry`로 바로 재시도할 수 없다.
 
 * **병합 최신화 자동 검토:** 뒤처진 작업 브랜치를 충돌 없이 `git merge`로 최신화해 새 병합 커밋이 만들어질 때는 `post-merge` 훅이 같은 정본 검토를 실행한다. (fast-forward 및 `--squash` 병합에서는 실행하지 않는다.)
-* **정본 직접 수정:** 문구가 빠졌거나 충돌하면 `canvas-trace/knowledge/canonical/*.md`를 직접 수정해 커밋할 수 있다. 푸시 전 일치 검사는 계속 적용되며, 앞선 소스 커밋에 `failed` 또는 `inconclusive`가 기록되어 있으면 정본 커밋만 추가해도 푸시가 차단되므로 해당 SHA의 복구가 함께 필요하다.
+* **정본 직접 수정:** 문구가 빠졌거나 충돌하면 `canvas-trace/knowledge/canonical/*.md`를 직접 수정해 커밋할 수 있다. 푸시 전 일치 검사는 계속 적용되며, 앞선 소스 커밋에 `failed` 또는 `inconclusive`가 기록되어 있으면 수동 정본 커밋을 올리기 전에 복구할 커밋이 `HEAD`인 상태에서 먼저 복구를 완료해야 한다.
 
 자동 정본 검토에서 `failed` 또는 `inconclusive`가 기록되면 상태와 원인에 따라 아래 절차로 복구한다.
 
@@ -68,6 +69,8 @@ tags: [주제]
 ```sh
 python3 canvas-trace/hooks/post_commit.py --retry <커밋-SHA>
 ```
+
+`--retry <커밋-SHA>`는 복구할 커밋(`<커밋-SHA>`)이 현재 `HEAD`일 때만 실행할 수 있다. 이미 후속 커밋이 쌓였으면 후속 작업과 커밋을 별도 브랜치 등으로 보존한 뒤 작업 브랜치에서 복구할 커밋(`<커밋-SHA>`)을 `HEAD`로 만들어 복구하고, 복구 후 `HEAD`를 기준으로(정본 커밋이 생성됐다면 그 위에) 후속 소스 커밋을 다시 적용·검증한다.
 
 #### 정본 작성 기준
 
