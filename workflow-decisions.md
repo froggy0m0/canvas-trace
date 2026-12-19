@@ -502,6 +502,11 @@ canvas-trace/knowledge/
 
 ### 구현 완료 및 추후 보완 항목
 
+- **문서 가독성·문체 가이드 고도화 (1차 출처 기반):**
+  - **배경:** 기존 `WORKFLOW.md`의 "조건이 여럿이면 하위 목록으로 나눈다" 규칙만으로는 구체적 구조 패턴이 부족해 에이전트가 여러 조건·동작을 한 불릿에 뭉쳐 쓰는 문제가 반복되었고, 적용 대상도 캔버스·정본으로 한정되어 운영 문서·PR 설명 수정 시 사각지대가 생겼다.
+  - **결정:** Google Technical Writing·Google Style Guide·NN/g·Plain Language Guidelines 1차 출처를 대조해 추린 8개 핵심 기준(청킹, 핵심 먼저·앞 배치, 목록 병렬성, 라벨형 하위 목록, 표 선택, 소제목·계층, 서식 역할 분리, 최상위 항목 묶음 빈 줄 분리)을 `WORKFLOW.md`의 「공통 가독성·문체 가이드」에 반영하고 적용 대상에 운영 문서·PR 설명을 포함한다. `canonical_review.py`의 `AUTHORING_CRITERIA`에는 정본 자동 생성 프롬프트용 핵심 구조 규칙(핵심 결론 먼저·라벨형 하위 목록·하위 목록을 포함한 최상위 항목 묶음 빈 줄)을 보강한다.
+  - **근거 문서:** 1차 출처 URL·자체 적용 기준·전/후 예시와 제외 항목은 [markdown-style-guide.md](docs/research/markdown-style-guide.md)에 참고 메모로 보관한다.
+
 - **Squash 병합 인계:**
   - **배경:** GitHub 웹 squash 병합의 기본 본문 옵션 중 `PR_BODY`는 길고 `COMMIT_MESSAGES`는 정본 자동 커밋 등이 섞여 `git log` 탐색 인덱스로 쓰기 어렵다.
   - **저장소 설정:** 대상 GitHub 저장소는 squash 병합만 허용하고 기본 커밋 제목을 `PR_TITLE`, 본문을 `BLANK`로 고정한다.

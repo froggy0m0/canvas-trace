@@ -226,6 +226,8 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         self.assertIn("명세와 구현 세부 사항을 구분", prompt)
         self.assertIn("구현 세부 사항은 적지 마", prompt)
         self.assertIn("기계적 꼬리표를 달지 마", prompt)
+        self.assertIn("핵심 결론·규칙을 먼저 쓰고", prompt)
+        self.assertIn("'**라벨:** 설명' 하위 목록", prompt)
         self.assertIn("코드에만 있는 새 정책을 정본에 승격하지 마", prompt)
         self.assertIn("코드↔캔버스 불일치가 있어도 정본 초안에는 캔버스에 승인된 명세를 반영", prompt)
         self.assertIn("근거 · [캔버스 파일명](../canvases/상대경로) (REASONS 번호·주제)", prompt)
@@ -234,6 +236,8 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
         for heading in ("## 공통 가독성·문체 가이드", "#### 정본 작성 기준", "### 검증 및 교차검토 판정 기준"):
             self.assertIn(heading, workflow_text)
+        self.assertIn("한 블록 한 주제 · 라벨형 하위 목록", workflow_text)
+        self.assertIn("하위 목록을 포함한 최상위 항목 묶음", workflow_text)
         self.assertIn("`MISMATCH` > `INCONCLUSIVE` > `PASS`", workflow_text)
         self.assertIn("추가·변경·삭제", workflow_text)
         self.assertIn("`pre-push` 출력은 이 단계 서브에이전트에 미리 넘기지 않고", workflow_text)
