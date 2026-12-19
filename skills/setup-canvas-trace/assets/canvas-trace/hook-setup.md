@@ -28,13 +28,15 @@
 
 ### 훅 실행 환경 의존성 확인
 
-- Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 훅 실행 환경의 의존성이다.
-- **확인 항목:**
-  - 훅이 실행할 `python3` 환경에서 `import yaml`이 정상 동작하는지 여부 (누락 시 훅이 사용하는 `python3`에 `python3 -m pip install PyYAML`로 설치)
-  - 정본 갱신(`post-commit`·`post-merge`)에 사용하는 Gemini CLI(`agy`)가 설치·로그인되어 실행 가능한지 여부 (미로그인 시 `agy login`)
-  - push 전 검증(`pre-push`)에 선택한 검증 CLI가 설치·로그인되어 실행 가능한지 여부 (기본 `codex`, 미로그인 시 `codex login`; `canvasTrace.prePushReviewer=gemini`로 전환한 저장소는 `agy` 확인)
+Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 훅 실행 환경의 의존성이다. 아래 항목이 모두 준비되어 있는지 확인한다.
 
-누락되거나 실행할 수 없는 항목이 있으면 설치를 즉시 멈추고 사용자에게 알린다.
+| 구성 요소 | 확인 내용 | 누락·미로그인 시 조치 |
+|---|---|---|
+| Python 3 + PyYAML | 훅이 실행할 `python3` 환경에서 `import yaml` 정상 동작 여부 | 해당 `python3`에 `python3 -m pip install PyYAML`로 설치 |
+| 정본 갱신 CLI (`post-commit`·`post-merge`) | Gemini CLI(`agy`) 설치·로그인 및 실행 가능 여부 | 미로그인 시 `agy login` |
+| `pre-push` 검증 CLI | 선택한 검증 CLI(기본 `codex`, `canvasTrace.prePushReviewer=gemini` 전환 저장소는 `agy`) 설치·로그인 및 실행 가능 여부 | 선택한 CLI에 따라 미로그인 시 `codex login`(기본) 또는 `agy login`(`gemini` 선택 시) |
+
+누락되거나 실행할 수 없는 항목이 있으면 설치를 즉시 멈추고 위 조치와 함께 사용자에게 알린다.
 
 ### 1단계 완료 기준
 
@@ -72,17 +74,19 @@
 
 ### 격리 시험 환경 및 기준 브랜치 구성
 
-- 이번 검증 전용으로 임시 작업용 Git 저장소와 원격 역할을 할 로컬 베어(bare) 저장소를 생성한다.
-- **훅을 연결하기 전에** 임시 작업용 저장소의 기본 브랜치(`main`)에 초기 커밋을 만들고 로컬 베어 저장소에 먼저 push해 둔다.
-- 초기 기준 구성이 끝나면 대상 저장소와 동일한 훅 경로를 연결하고, 새 **작업 브랜치**를 생성해 전환한다.
+1. 이번 검증 전용으로 임시 작업용 Git 저장소와 원격 역할을 할 로컬 베어(bare) 저장소를 생성한다.
+2. **훅을 연결하기 전에** 임시 작업용 저장소의 기본 브랜치(`main`)에 초기 커밋을 만들고 로컬 베어 저장소에 먼저 push해 둔다.
+3. 초기 기준 구성이 끝나면 대상 저장소와 동일한 훅 경로를 연결하고, 새 **작업 브랜치**를 생성해 전환한다.
 
 ### 작업 브랜치 시나리오별 동작 시험
 
 - **차단 시험:** 작업 브랜치에서 코드 파일만 수정·스테이징한 뒤 커밋을 시도해 `pre-commit` 훅이 커밋을 차단하고 캔버스 작성 안내를 출력하는지 확인한다.
+
 - **통과 및 연계 시험:** 작업 브랜치에서 유효한 작업 캔버스를 함께 스테이징한 뒤 아래 세 가지가 순서대로 완료되는지 관찰한다.
   1. 유효한 캔버스를 포함한 커밋 성공
   2. `post-commit` 훅의 정본 갱신 결과 기록
   3. `pre-push` 검증을 거친 로컬 베어 저장소로의 실제 push 성공
+
 - **병합 최신화 시험:** `main`에 충돌 없는 커밋을 추가해 원격에 반영한 뒤 작업 브랜치에서 `git merge`로 최신화했을 때, `post-merge` 훅이 새 병합 커밋의 정본 갱신 결과를 기록하고 수동 재시도 없이 `push`가 성공하는지 확인한다.
 
 ### 임시 환경 정리
@@ -91,7 +95,10 @@
 
 ### 3단계 완료 기준
 
-- 작업 브랜치에서 코드 단독 커밋 차단, 유효 캔버스 포함 시의 커밋 성공·`post-commit` 정본 갱신 결과 기록·실제 push 성공, 충돌 없는 병합 최신화 시 `post-merge` 정본 갱신 결과 기록·push 성공을 모두 확인하고 임시 저장소 정리를 마친다.
+- 작업 브랜치에서 코드 단독 커밋 차단을 확인한다.
+- 유효 캔버스 포함 시 커밋 성공, `post-commit` 정본 갱신 결과 기록, 실제 push 성공을 확인한다.
+- 충돌 없는 병합 최신화 시 `post-merge` 정본 갱신 결과 기록과 수동 재시도 없는 push 성공을 확인한다.
+- 시험용 임시 저장소와 로컬 베어 저장소 정리를 마친다.
 
 ---
 
@@ -120,6 +127,7 @@
   - `post-commit` 정본 갱신 결과 기록 여부
   - `post-merge` 병합 최신화 정본 갱신 결과 기록 여부
   - `pre-push` 통과 후 실제 push 성공 여부
+
 - 임시 저장소 정리 여부
 
 ### AI CLI 검증 방식 명시
@@ -135,11 +143,15 @@
 
 ### 1. 대상 저장소에 비공개 GitHub App 설치
 
-- **비공개 GitHub App이 아직 없을 때만** 아래 순서로 먼저 등록한다.
+* **비공개 GitHub App이 아직 없을 때만** 아래 순서로 먼저 등록한다.
   1. 대상 저장소 소유 계정(조직 저장소라면 해당 조직)의 **Settings → Developer settings → GitHub Apps → New GitHub App**에서 고유한 앱 이름과 **Homepage URL**(대상 저장소 URL 사용 가능)을 입력한다.
   2. Webhook의 **Active**를 해제하고, **Repository permissions**에서 `Checks: Read & write`와 `Pull requests: Read-only`를 지정한 뒤 **Only on this account**를 선택해 앱을 생성한다.
   3. 생성된 앱 설정 화면에서 숫자 **App ID**를 확인하고, **Generate a private key**로 개인키(`.pem`)를 내려받는다.
-- **대상 저장소에 설치한다.** 앱 설정의 **Install App → Only select repositories**에서 실제 대상 저장소를 선택하고, 두 권한(`Checks` 읽기·쓰기, `Pull requests` 읽기)이 부여되었는지 확인한다. 조직 저장소는 조직의 앱 설치 권한을 가진 사람이 진행한다.
+
+* **대상 저장소 설치 및 권한 확인:**
+  * **설치 범위:** 앱 설정의 **Install App → Only select repositories**에서 실제 대상 저장소를 선택한다.
+  * **부여 권한 확인:** `Checks` 읽기·쓰기와 `Pull requests` 읽기 권한이 부여되었는지 확인한다.
+  * **조직 저장소 주의:** 조직 저장소는 조직의 앱 설치 권한을 가진 사람이 진행한다.
 
 * **완료 기준:** 대상 저장소가 비공개 GitHub App의 설치 범위에 포함되어 있고, `Checks` 읽기·쓰기와 `Pull requests` 읽기 권한이 부여되어 있다.
 
@@ -156,7 +168,11 @@
 ### 3. 첫 Check Run(`canvas-trace/cross-review-main`) 기록 확인
 
 1. PR 조회·생성에 사용하는 GitHub CLI(`gh`)가 로그인되어 있는지 확인한다. (미로그인 시 `gh auth login --hostname github.com`)
-2. [에이전트 작업 흐름 실행 지침](WORKFLOW.md)의 푸시·PR 확보 절차(`push_work.py` 실행 후 신규 PR이면 `DRAFT_REQUIRED` 안내에 따라 `open_pr.py`에 제목·본문 제출)로 `main` 대상 테스트 PR을 생성한 뒤 검토 결과를 기록한다.
+
+2. [에이전트 작업 흐름 실행 지침](WORKFLOW.md)에 따라 `main` 대상 테스트 PR을 생성하고 첫 검토 결과를 기록한다.
+   * **PR 확보:** `push_work.py`를 실행하고, 신규 PR이 필요해 `DRAFT_REQUIRED`가 출력되면 안내에 따라 `open_pr.py`에 제목·본문을 제출한다.
+   * **검토 기록:** 확보한 테스트 PR의 교차검토를 마친 뒤 `record_review.py`로 결과를 기록한다.
+
 3. GitHub PR 화면의 Checks 영역에서 `canvas-trace/cross-review-main`이 표시되는지 확인한다.
 4. 검사 출처 연결과 확인을 마치면 이 단계에서 만든 테스트 PR을 닫고 해당 테스트 브랜치를 삭제한다.
 
@@ -172,8 +188,13 @@
   ```sh
   gh api -X PATCH 'repos/<OWNER>/<REPO>' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=BLANK --jq '{allow_squash_merge, allow_merge_commit, allow_rebase_merge, squash_merge_commit_title, squash_merge_commit_message}'
   ```
+
 * **병합 방식 및 보호:** PR 필수, `squash` 병합만 허용, 강제 푸시 차단, 대상 브랜치 최신화(Strict)를 활성화한다.
-* **승인 수:** 승인 가능한 사람이 한 명인 저장소는 자가 승인이 불가능하므로 `required_approving_review_count: 0`으로 설정한다. 본인이 웹 UI에서 검토한 뒤 squash 병합한다. 2인 이상 협업으로 전환하면 `1` 이상으로 올려 다른 사람의 승인을 필수로 한다.
+
+* **승인 수:** 저장소 상황에 따라 아래 기준으로 설정한다.
+  * **승인 가능한 사람이 한 명인 저장소:** 자가 승인이 불가능하므로 `required_approving_review_count: 0`으로 설정하고, 본인이 웹 UI에서 검토한 뒤 `squash` 병합한다.
+  * **2인 이상 협업으로 전환한 경우:** `1` 이상으로 올려 다른 사람의 승인을 필수로 한다.
+
 * **필수 상태 검사:** `canvas-trace/cross-review-main`을 필수 검사로 추가하고 검사 출처를 설치한 GitHub App으로 지정한다.
 * **우회 제한:** `Restrict updates`는 비활성화하고 우회 목록(Bypass list)은 비워 둔다.
 
@@ -197,9 +218,11 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 #### TC-1. 필수 검사 미통과 시 병합 차단 (웹·CLI)
 
 * **준비 상태:** 최신 `main`을 포함하고 충돌이 없는 열린 테스트 PR(`PR-1`)을 준비한다. `PR-1`의 현재 커밋(`head_sha`)에는 지정 앱의 `canvas-trace/cross-review-main`이 미기록이거나 `failure`·`action_required` 상태여야 한다.
+
 * **실행:**
   1. GitHub가 병합 가능 상태 계산을 마친 뒤, 웹의 `PR-1` 화면에서 병합 가능 상태와 차단 사유를 확인한다.
   2. CLI에서 `gh pr merge <PR-1 번호> --squash`를 실행한다.
+
 * **기대 결과:**
   * 웹과 CLI 양쪽에서 병합이 차단된다.
   * 차단 사유가 브랜치 미최신화나 충돌이 아니라, **현재 커밋의 필수 검사 `canvas-trace/cross-review-main` 미충족**임을 확인한다.
@@ -207,18 +230,21 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 #### TC-2. 지정 앱 외 출처의 동일 이름 검사 성공 기록 거부 (웹·CLI)
 
 * **준비 상태:** 최신 `main`을 포함하고 충돌이 없으며, **지정 앱의 검사 기록이 전혀 없는 전용 PR(`PR-2`)**을 준비한다. (지정 앱의 기존 실패 기록 때문에 차단되는 상황과 구분하기 위함이다.)
+
 * **실행:**
   1. 지정 GitHub App이 아닌 다른 출처(다른 GitHub App 또는 GitHub Actions)로 **`PR-2`의 현재 `head_sha`**에 같은 이름(`canvas-trace/cross-review-main`)의 **Check Run**을 성공(`success`)으로 발행한다. (동일 이름의 Commit Status와 섞지 않는다.)
   2. GitHub Checks 화면 또는 API에서 다른 출처의 `canvas-trace/cross-review-main` 성공 기록이 **`PR-2`의 현재 `head_sha`**에 등록되었음을 확인한다.
   3. GitHub 웹의 `PR-2` 병합 가능 상태와 `gh pr merge <PR-2 번호> --squash` 실행 결과를 확인한다.
+
 * **기대 결과:**
-  * 다른 출처의 `canvas-trace/cross-review-main` 성공 기록이 `head_sha`에 존재하더라도, **병합 판정이 해당 `head_sha`를 기준으로 이루어지며 지정 앱 출처의 필수 검사가 미충족되었다는 사유**로 웹과 CLI 양쪽에서 병합이 차단될 때 통과로 기록한다.
-  * 임시 병합 커밋을 평가 중이거나 차단 사유가 일반적인 검사 대기로만 표시되어 출처 차이를 특정할 수 없으면 ‘미확인’으로 기록한다.
+  * **통과:** 다른 출처의 `canvas-trace/cross-review-main` 성공 기록이 `head_sha`에 존재하더라도, **병합 판정이 해당 `head_sha`를 기준으로 이루어지며 지정 앱 출처의 필수 검사가 미충족되었다는 사유**로 웹과 CLI 양쪽에서 병합이 차단될 때 통과로 기록한다.
+  * **미확인:** 임시 병합 커밋을 평가 중이거나 차단 사유가 일반적인 검사 대기로만 표시되어 출처 차이를 특정할 수 없으면 ‘미확인’으로 기록한다.
   * **주의:** GitHub 웹 화면에서 다른 출처의 검사가 성공으로 표시되고 병합 버튼이 활성화되더라도, 실제 병합 요청이 서버에서 거부될 수 있다. 화면 표시만으로 통과 여부를 판단하지 않고 최종 서버 응답과 차단 사유를 확인한다.
 
 #### TC-3. 지정 앱 성공 기록 후 정상 `squash` 병합 허용 (웹·CLI 분리)
 
 * **준비 상태:** 웹 병합 확인용 PR(`PR-3W`)과 CLI 병합 확인용 별도 PR(`PR-3C`)을 각각 열어 둔다. (TC-2에서 다른 출처의 검사를 발행한 커밋은 재사용하지 않는다.)
+
 * **실행:**
   1. `PR-3W`가 최신 `main`을 포함하고 있는지 확인한 뒤, 현재 커밋의 교차검토와 지정 앱(`record_review.py`)의 `canvas-trace/cross-review-main` 성공 기록을 완료한다.
   2. 사람이 GitHub 웹의 `PR-3W` 병합 화면에서 아래 세 가지를 직접 확인한 뒤, 최종 보고의 인덱스 요약을 커밋 본문에 붙여 넣어 `squash` 병합을 실행한다.
@@ -228,6 +254,7 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
   3. `PR-3W` 병합으로 `PR-3C`가 `main`보다 뒤처진 경우에만 `PR-3C` 브랜치에 최신 `main`을 반영한다.
   4. `PR-3C`가 최신 `main`을 포함한 상태인지 확인하고, 현재 커밋의 교차검토와 지정 앱의 `canvas-trace/cross-review-main` 성공 기록을 완료한다.
   5. CLI에서 `gh pr merge <PR-3C 번호> --squash`를 실행한다.
+
 * **기대 결과:**
   * `PR-3W`는 웹에서 `squash` 방식만 선택 가능하고 기본 제목(`PR_TITLE`)·빈 본문(`BLANK`)으로 표시되며 정상 병합된다.
   * `PR-3C`는 CLI에서 `gh pr merge --squash`로 정상 병합된다.
@@ -237,6 +264,7 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 * **준비 상태:**
   * 최신 `main`을 포함하고 지정 앱의 `canvas-trace/cross-review-main` 성공까지 통과해 **현재 병합 가능한 상태**인 테스트 PR(`PR-4`)을 준비한다.
   * `PR-4`와 충돌하지 않는 파일을 수정하고 자체 `canvas-trace/cross-review-main` 통과까지 마친 선행 PR(`PR-4-lead`)을 준비한다.
+
 * **실행:**
   1. `PR-4`가 선행 병합 직전에 병합 가능한 상태임을 확인하고, 현재 `head_sha`를 기록해 둔다.
   2. `PR-4-lead`를 먼저 `main`에 `squash` 병합한다.
@@ -244,6 +272,7 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
   4. 사람이 `PR-4` 브랜치를 최신 `main`으로 수동 갱신해 push한다.
   5. `PR-4`의 `head_sha`가 새 커밋으로 바뀌었고 새 커밋의 `canvas-trace/cross-review-main`이 아직 미기록인 상태에서, 웹 병합 상태와 `gh pr merge <PR-4 번호> --squash` 결과를 다시 확인한다.
   6. 새 커밋 기준으로 교차검토와 지정 앱의 `canvas-trace/cross-review-main` 성공 기록을 마친 뒤, 웹 또는 CLI 중 한쪽에서 `squash` 병합을 실행한다.
+
 * **기대 결과:**
   * (3단계) 기존 `canvas-trace/cross-review-main` 통과 기록이 남아 있어도, 웹과 CLI 양쪽에서 **브랜치가 최신 `main`보다 뒤처짐(Strict 미충족)**을 사유로 병합이 차단된다.
   * (5단계) 최신화 조건은 해소되었으나, 웹과 CLI 양쪽에서 **새 커밋의 필수 검사 `canvas-trace/cross-review-main` 미충족**을 사유로 계속 차단된다.
@@ -254,7 +283,12 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 > **안전 주의:** Ruleset 설정이 잘못된 경우 직접 푸시가 실제로 성공해 `main`을 오염시킬 수 있으므로, 이 시험은 실제 작업 저장소가 아니라 동일한 `main` Ruleset을 적용한 **폐기 가능한 시험용 저장소**에서만 수행한다.
 
 * **준비 상태:** 폐기 가능한 시험용 저장소에 동일한 `main` Ruleset을 적용하고 `git ls-remote origin refs/heads/main`으로 시험 전 원격 `main` SHA를 기록한다. 최신 `origin/main` 위에서 로컬 `main`에 fast-forward 가능한 테스트 커밋 1개를 만든다.
-* **실행:** 로컬 `pre-push` 훅 차단이 아니라 원격 GitHub Ruleset 차단을 직접 확인하기 위해, 이 시험에 한해 `git push --no-verify origin main`을 실행한다. 실행 후 `git ls-remote origin refs/heads/main`으로 원격 `main` SHA를 다시 확인하고, 시험이 끝나면 임시 복제본·저장소를 정리한다.
+
+* **실행:**
+  1. 로컬 `pre-push` 훅 차단이 아니라 원격 GitHub Ruleset 차단을 직접 확인하기 위해, 이 시험에 한해 `git push --no-verify origin main`을 실행한다.
+  2. 실행 후 `git ls-remote origin refs/heads/main`으로 원격 `main` SHA를 다시 확인한다.
+  3. 시험이 끝나면 임시 복제본·저장소를 정리한다.
+
 * **기대 결과:**
   * 원격(`remote:`)에서 push가 거부되며, 출력에 **PR 필수 규칙 위반**이 명시된다.
   * 시험 전후 `git ls-remote origin refs/heads/main`의 SHA가 동일하다.
@@ -264,9 +298,17 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 > **안전 주의:** 실제 작업 저장소의 이력을 위험에 빠뜨리지 않도록, 동일한 `main` Ruleset을 적용한 **폐기 가능한 시험용 저장소**에서만 수행한다.
 
 * **준비 상태:** 폐기 가능한 시험용 저장소에서 `git ls-remote origin refs/heads/main`으로 시험 전 원격 `main` SHA를 기록한다. 로컬 `main`의 직전 커밋을 수정(`git commit --amend --no-edit` 등)한 뒤 실제로 푸시할 로컬 `main`이 원격 `main`과 분기되어 강제 push가 필요한 상태인지 확인한다.
-* **실행:** 원격 Ruleset 차단을 직접 확인하기 위해 `git push --force --no-verify origin main`을 실행하고, 실행 후 `git ls-remote origin refs/heads/main`으로 원격 `main` SHA를 다시 확인한다.
+
+* **실행:**
+  1. 원격 Ruleset 차단을 직접 확인하기 위해 `git push --force --no-verify origin main`을 실행한다.
+  2. 실행 후 `git ls-remote origin refs/heads/main`으로 원격 `main` SHA를 다시 확인한다.
+
 * **기대 결과:**
   * 원격(`remote:`)에서 강제 push가 거부되며, 원격 `main` SHA가 변하지 않는다.
   * 출력에 **강제 푸시 차단 규칙 위반**이 명시적으로 포함되면 통과로 기록한다. PR 필수 규칙 위반만 표시되고 강제 푸시 차단 위반이 보이지 않으면 **‘미확인’**으로 남기고 Ruleset의 `Block force pushes` 설정을 다시 점검한다.
 
-* **완료 기준:** TC-1~TC-6 모두에서 기대한 차단 사유와 허용 동작을 확인한다. 차단 원인을 특정할 수 없는 항목은 ‘미확인’으로 남기고 원인을 해결한 뒤 재시험한다.
+---
+
+#### 5단계 전체 완료 기준
+
+* TC-1~TC-6 모두에서 기대한 차단 사유와 허용 동작을 확인한다. 차단 원인을 특정할 수 없는 항목은 ‘미확인’으로 남기고 원인을 해결한 뒤 재시험한다.
