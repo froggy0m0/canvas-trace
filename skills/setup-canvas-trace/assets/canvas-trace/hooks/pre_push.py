@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import cli_chatgpt
 import cli_gemini
-from canonical_review import COMMON_CRITERIA, VALIDATION_CRITERIA, review_problem
+from canonical_review import COMMON_CRITERIA, VALIDATION_CRITERIA, is_tool_path, review_problem
 from push_range import PushRangeError, comparison_start
 
 ADVICE_HEADING_RE = re.compile(
@@ -128,6 +128,17 @@ def check_validation(
     return 1
 
 
+def _is_tool_only_diff(base_sha: str, local_sha: str) -> bool:
+    paths = [
+        path
+        for path in subprocess.check_output(
+            ["git", "diff", "--name-only", "--no-renames", "-z", base_sha, local_sha]
+        ).decode(errors="surrogateescape").split("\0")
+        if path
+    ]
+    return bool(paths) and all(is_tool_path(path) for path in paths)
+
+
 def main(run_validation: Callable[[str, str], str] = validate_change) -> int:
     target_tips: dict[str, str] = {}
     for update in sys.stdin:
@@ -150,6 +161,17 @@ def main(run_validation: Callable[[str, str], str] = validate_change) -> int:
             if problem:
                 print(f"[pre-push] {problem}", file=sys.stderr)
                 return 1
+            try:
+                tool_only = _is_tool_only_diff(base_sha, local_sha)
+            except (OSError, subprocess.CalledProcessError) as error:
+                print(f"[pre-push] 변경 파일 목록을 확인하지 못했습니다: {error}", file=sys.stderr)
+                return 1
+            if tool_only:
+                print(
+                    "[pre-push] canvas-trace 도구 파일 변경만 포함되어 내용 검증을 생략합니다.",
+                    file=sys.stderr,
+                )
+                continue
             if check_validation(run_validation, base_sha, local_sha):
                 return 1
     return 0
