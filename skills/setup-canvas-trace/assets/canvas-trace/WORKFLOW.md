@@ -208,6 +208,11 @@ git config --local canvasTrace.prePushReviewer gemini
 ### PR 작성 기준
 
 * 사용자 또는 운영자 관점에서 바뀐 동작을 항목별로 정리한다.
+* `## 변경 내용`에는 짧은 요약 불릿을 쓰고, 구조·흐름·판정 변화의 이해에 도움이 될 때 아래 유형 중 적합한 시각화를 덧붙인다. 서로 다른 핵심 정보를 설명할 때만 추가한다.
+  * **파일 구조 변경 (`diff` 파일 트리):** 설명용 `diff` 코드 블록에서 각 줄 첫 칸에 추가 `+`·삭제 `-`·그 외 공백을 두고 트리를 적는다. 변경 설명은 줄 끝 `#` 뒤에 적는다.
+  * **실행 흐름·합류 구조 (`text` 트리·ASCII 흐름도):** 실행 순서와 분기·합류 지점이 드러나게 압축한다. 흐름 변화가 없으면 생략한다.
+  * **핵심 로직·분기 (`text` 또는 `diff` 의사코드):** 현재 판정 규칙은 `text`, 제어 흐름의 전후 비교는 `diff` 의사코드로 요약한다.
+  * **주체 간 순차 상호작용 (`mermaid` `sequenceDiagram`):** 여러 주체(사용자·훅·서비스·외부 CLI 등)가 주고받는 요청·응답 순서가 중요할 때 사용한다.
 * 검증 내용은 이번 변경을 직접 확인한 검증과 기존 회귀 검증을 구분한다. 수동으로 확인했다면 확인한 동작과 결과를 적는다.
 * 중요한 미검증 범위가 있으면 함께 적는다.
 
@@ -224,6 +229,59 @@ git config --local canvasTrace.prePushReviewer gemini
   * 기존 정본을 그대로 적용했고 이유가 리뷰에 필요하면 한 줄로 설명한다.
   * 변경이 정본 기준에 영향을 주지 않으면 정본 항목을 생략한다.
 
+#### 변경 내용 시각화 예시
+
+파일 구조 변경(`diff`):
+
+```diff
+ src/
+ ├── commands/
++│   └── update.py       # 신규 명령 추가
+ └── core/
+     ├── config.py       # 기본 옵션 수정
+-    └── legacy.py
++    └── sync/
++        └── runner.py   # 공용 실행기 분리
+```
+
+실행 흐름·합류 구조(`text`):
+
+```text
+신규 생성 요청               수정 요청
+  ├─ 중복 여부 확인            ├─ 기존 항목 조회
+  └─ 기본값 채우기             └─ 변경 항목 병합
+          \                   /
+           v                 v
+            공통 검증·저장 처리
+              ├─ 입력 규격 검사
+              └─ 저장 후 결과 반환
+```
+
+핵심 로직·분기(`diff` 의사코드):
+
+```diff
+ on(save)
+-  write content
++  if content is unchanged
++    return cached result
++  write new content
++  invalidate cache
+```
+
+주체 간 순차 상호작용(`mermaid`):
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Git
+    participant Hook
+    participant CLI
+    User->>Git: git push
+    Git->>Hook: pre-push 실행
+    Hook->>CLI: 변경 범위 검증 요청
+    CLI-->>Hook: PASS / MISMATCH
+```
+
 ### PR 본문 템플릿
 
 아래 세 제목을 순서대로 사용한다. 정본 확인이 리뷰에 필요한 경우에만 `검증` 아래에 📝 **정본 갱신**, ✅ **기존 정본과 일치**, ⚠️ **정본 확인 필요** 중 하나를 근거와 함께 한 줄로 적는다. 근거 표기는 위 [PR 작성 기준](#pr-작성-기준)을 따른다.
@@ -235,7 +293,7 @@ git config --local canvasTrace.prePushReviewer gemini
 
 ## 변경 내용
 
-- 사용자 또는 운영자 관점에서 달라진 동작을 항목별로 작성합니다.
+- 사용자 또는 운영자 관점에서 달라진 동작을 항목별로 작성하고, 위 시각화 기준에 따라 필요한 시각화를 덧붙입니다.
 
 ## 검증
 
