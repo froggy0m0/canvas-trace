@@ -10,12 +10,12 @@ disable-model-invocation: true
 
 1. 이 파일을 기준으로 단일 원본인 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)를 읽는다. (이 스킬의 `assets/canvas-trace/`가 개발 원본이자 대상 저장소에 복사하는 설치 파일이다.)
 2. 가이드의 사전 점검에 따라 실행 환경과 기존 훅을 확인한다. `git config --show-origin --show-scope --get core.hooksPath`로 유효 설정을 확인하고, 설정이 없으면 기본 훅 디렉터리를 점검한다. 충돌이 있으면 겹치는 경로와 파일을 보고하고 연결 방식이 정해질 때까지 멈춘다.
-3. 새로 설치할 때는 이 스킬의 `assets/canvas-trace/hooks/`를 대상 저장소의 `canvas-trace/hooks/`에 배치하고 실행 권한을 부여한다. 훅 연결은 초기 설치 푸시 후에 수행한다. 이미 동일한 훅이 연결되어 있으면 기존 훅을 사용한다.
-4. 작업 브랜치의 push와 PR 생성을 연결한다.
-   - 동봉된 `assets/canvas-trace/push_work.py`와 `assets/canvas-trace/open_pr.py`를 대상 저장소의 `canvas-trace/`에 배치한다. 훅이 이미 연결된 저장소에도 이 단계를 적용한다. 파일 내용이 다르거나 기존 작업 지침과 충돌하면 해당 경로를 보고하고 연결 방식을 확인한다.
-   - 대상 저장소 루트에서 `python3 canvas-trace/push_work.py --help`가 실행되는지 확인한다. GitHub CLI(`gh`) 로그인 상태를 확인하고, 준비되지 않았다면 PR 생성에 필요한 조치를 보고한다.
-5. PR 교차검토 실행 파일, OKF 초기 인덱스, `AGENTS.md` 라우팅 포인터를 설치한다.
-   - **실행 파일 배치:** 동봉된 `assets/canvas-trace/record_review.py`와 `WORKFLOW.md`를 대상 저장소의 `canvas-trace/`에 복사한다. 기존 파일과 내용이 다르면 덮어쓰지 않고 해당 경로를 보고한다.
+3. 관리 파일을 한 번에 배치한다.
+   - 이 `SKILL.md`의 실제 경로(`realpath`)를 구하고, 파일이 있는 디렉터리에서 상위 2단계인 원본 저장소를 `<repo_root>`로 정한다. `<repo_root>/scripts/update_canvas_trace.py`가 존재하는지 확인한다. 대상 저장소의 Git 작업트리 루트를 `<target_dir>`로 정한다.
+   - `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>" --dry-run`을 실행한다. `UPDATE`가 하나라도 나오면 즉시 멈추고 해당 경로를 보고한다. 기존 관리 파일을 덮어쓰려면 사용자가 `/update-canvas-trace`를 호출하도록 안내한다.
+   - 미리보기가 성공하고 `ADD`와 `UP_TO_DATE`만 나오면 `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>"`을 실행한다. 이 명령으로 훅과 실행 권한(`+x`), `push_work.py`, `open_pr.py`, `record_review.py`, `WORKFLOW.md`를 포함한 모든 관리 파일을 배치한다. 훅 연결은 초기 설치 푸시 후에 수행한다.
+4. 대상 저장소 루트에서 `python3 canvas-trace/push_work.py --help`가 실행되는지 확인한다. GitHub CLI(`gh`) 로그인 상태를 확인하고, 준비되지 않았다면 PR 생성에 필요한 조치를 보고한다.
+5. OKF 초기 인덱스와 `AGENTS.md` 라우팅 포인터를 준비하고 GitHub 설정을 연결한다.
    - **OKF 초기 인덱스 준비 (`canvas-trace/knowledge/index.md`):** 대상 저장소에 `canvas-trace/knowledge/index.md`나 기존 `knowledge/` 파일이 이미 있으면 덮어쓰지 않고 그대로 보존한다. `index.md`가 없을 때만 아래 「OKF 초기 인덱스 템플릿」으로 최소 `index.md`를 생성한다. (예시 정본을 실제 정책처럼 배포하거나 빈 디렉터리를 억지로 커밋하지 않는다.)
    - **`AGENTS.md` 포인터 반영:** 아래 「AGENTS.md 워크플로 포인터 반영」 절차에 따라 대상 저장소 `AGENTS.md`에 짧은 라우팅 포인터만 한 번 추가한다. 상세 절차는 `canvas-trace/WORKFLOW.md` 한 곳에서 관리한다.
    - **후속 GitHub 연결 (대상 저장소 확정 후):** 적용할 실제 저장소가 정해진 뒤 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「GitHub 병합 검사 연결」 절차를 따른다.

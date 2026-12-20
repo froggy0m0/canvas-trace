@@ -50,8 +50,8 @@ Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 �
 
 ### 스켈레톤 훅 배치 및 권한 부여
 
-- 공통 스켈레톤의 `canvas-trace/hooks/` 디렉터리 전체를 대상 저장소의 동일한 경로(`canvas-trace/hooks/`)에 배치한다.
-- 네 훅 진입점(`pre-commit`, `post-commit`, `post-merge`, `pre-push`)에 실행 권한(`chmod +x`)을 부여한다.
+- `/setup-canvas-trace`는 원본 저장소의 `scripts/update_canvas_trace.py`로 대상 저장소의 관리 대상 `canvas-trace/` 파일을 배치한다.
+- 이 스크립트가 네 훅 진입점(`pre-commit`, `post-commit`, `post-merge`, `pre-push`)에 실행 권한(`+x`)을 부여한다.
 
 ### 초기 설치 커밋과 푸시
 
