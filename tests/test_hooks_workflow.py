@@ -1247,6 +1247,144 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
                 else:
                     os.environ["CODEX_HOME"] = old_codex_home
 
+    def test_tool_only_changes_bypass_hooks_while_mixed_and_canvas_commits_still_trigger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, bare = init_repo_with_bare(Path(tmp))
+            subprocess.run(["git", "checkout", "-b", "maintenance/update-tool"], cwd=work, check=True, capture_output=True)
+
+            # 1. Tool-only change passes pre-commit, needs_review=False, post-commit/pre-push skip CLI
+            tool_dir = work / "canvas-trace" / "hooks"
+            tool_dir.mkdir(parents=True, exist_ok=True)
+            (work / "canvas-trace" / "WORKFLOW.md").write_text("# updated workflow\n", encoding="utf-8")
+            (tool_dir / "pre_push.py").write_text("# updated hook\n", encoding="utf-8")
+            (work / "canvas-trace" / "install-state.json").write_text('{"version": "1"}\n', encoding="utf-8")
+            subprocess.run(["git", "add", "canvas-trace"], cwd=work, check=True)
+
+            old_cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                self.assertEqual(pre_commit.main(), 0)
+                subprocess.run(["git", "commit", "-m", "chore: update canvas-trace tool"], cwd=work, check=True, capture_output=True)
+                tool_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+                self.assertFalse(canonical_review.needs_review(tool_sha))
+
+                post_cli = Mock(side_effect=AssertionError("post-commit CLI must not run for tool-only commit"))
+                self.assertEqual(post_commit.process_commit(tool_sha, run_cli=post_cli), 0)
+                post_cli.assert_not_called()
+
+                push_cli = Mock(side_effect=AssertionError("pre-push CLI must not run for tool-only diff"))
+                stdin_data = f"refs/heads/maintenance/update-tool {tool_sha} refs/heads/maintenance/update-tool {'0' * 40}\n"
+                with (
+                    patch.object(sys, "stdin", io.StringIO(stdin_data)),
+                    patch.object(sys, "argv", ["pre-push", "origin", str(bare)]),
+                ):
+                    self.assertEqual(pre_push.main(run_validation=push_cli), 0)
+                push_cli.assert_not_called()
+
+                # 2. Mixed commit (tool + project code) still requires canvas in pre-commit
+                (work / "canvas-trace" / "WORKFLOW.md").write_text("# updated again\n", encoding="utf-8")
+                (work / "app.py").write_text("print('hi')\n", encoding="utf-8")
+                subprocess.run(["git", "add", "canvas-trace/WORKFLOW.md", "app.py"], cwd=work, check=True)
+                self.assertEqual(pre_commit.main(), 1)
+
+                # Adding valid canvas allows commit, and needs_review + pre-push validation run
+                canvas_path = work / "canvas-trace" / "knowledge" / "canvases" / "2026-12-20_mixed.md"
+                canvas_path.parent.mkdir(parents=True, exist_ok=True)
+                canvas_path.write_text(extract_canvas_template(), encoding="utf-8")
+                subprocess.run(["git", "add", str(canvas_path)], cwd=work, check=True)
+                self.assertEqual(pre_commit.main(), 0)
+                subprocess.run(["git", "commit", "-m", "feat: mixed change"], cwd=work, check=True, capture_output=True)
+                mixed_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+                self.assertTrue(canonical_review.needs_review(mixed_sha))
+
+                post_cli_mixed = Mock(return_value="NO_UPDATE\n테스트 확인")
+                self.assertEqual(post_commit.process_commit(mixed_sha, run_cli=post_cli_mixed), 0)
+                post_cli_mixed.assert_called_once()
+                self.assertIn("도구 파일 변경은 대상 프로젝트의 정본·명세 검토 대상에서 제외해", post_cli_mixed.call_args.args[0])
+
+                push_cli_mixed = Mock(return_value="PASS\n일치 확인")
+                stdin_mixed = f"refs/heads/maintenance/update-tool {mixed_sha} refs/heads/maintenance/update-tool {'0' * 40}\n"
+                with (
+                    patch.object(sys, "stdin", io.StringIO(stdin_mixed)),
+                    patch.object(sys, "argv", ["pre-push", "origin", str(bare)]),
+                ):
+                    self.assertEqual(pre_push.main(run_validation=push_cli_mixed), 0)
+                push_cli_mixed.assert_called_once()
+
+                # 3. Canvas-only commit under canvas-trace/knowledge/canvases/ still triggers needs_review
+                canvas_path.write_text(extract_canvas_template() + "\n", encoding="utf-8")
+                subprocess.run(["git", "add", str(canvas_path)], cwd=work, check=True)
+                subprocess.run(["git", "commit", "-m", "docs: update canvas"], cwd=work, check=True, capture_output=True)
+                canvas_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+                self.assertTrue(canonical_review.needs_review(canvas_sha))
+
+                # 4. Renaming a project file into canvas-trace/ must NOT bypass pre-push validation (--no-renames)
+                subprocess.run(["git", "checkout", "-b", "feat/rename-check", "main"], cwd=work, check=True, capture_output=True)
+                (work / "service.py").write_text("VALUE = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "service.py"], cwd=work, check=True)
+                subprocess.run(["git", "commit", "-m", "add service"], cwd=work, check=True, capture_output=True)
+                subprocess.run(["git", "push", "-u", "origin", "feat/rename-check"], cwd=work, check=True, capture_output=True)
+                rename_base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+                (work / "canvas-trace" / "hooks").mkdir(parents=True, exist_ok=True)
+                subprocess.run(["git", "mv", "service.py", "canvas-trace/hooks/service.py"], cwd=work, check=True)
+                subprocess.run(["git", "commit", "-m", "move service into tool dir"], cwd=work, check=True, capture_output=True)
+                rename_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+                self.assertFalse(pre_push._is_tool_only_diff(rename_base, rename_head))
+
+                # 5. Multi-ref push: tool-only ref does not skip validation for subsequent product ref
+                multi_cli = Mock(return_value="PASS\n일치 확인")
+                stdin_multi = (
+                    f"refs/heads/maintenance/update-tool {tool_sha} refs/heads/maintenance/update-tool {'0' * 40}\n"
+                    f"refs/heads/maintenance/update-tool {mixed_sha} refs/heads/maintenance/update-tool {'0' * 40}\n"
+                )
+                with (
+                    patch.object(sys, "stdin", io.StringIO(stdin_multi)),
+                    patch.object(sys, "argv", ["pre-push", "origin", str(bare)]),
+                ):
+                    self.assertEqual(pre_push.main(run_validation=multi_cli), 0)
+                multi_cli.assert_called_once_with(
+                    subprocess.check_output(["git", "rev-parse", "main"], cwd=work, text=True).strip(),
+                    mixed_sha,
+                )
+
+                # 6. _is_tool_only_diff git failure returns 1 cleanly with stderr message
+                err_diff = io.StringIO()
+                with (
+                    contextlib.redirect_stderr(err_diff),
+                    patch.object(pre_push, "_is_tool_only_diff", side_effect=subprocess.CalledProcessError(128, ["git", "diff"])),
+                    patch.object(sys, "stdin", io.StringIO(stdin_data)),
+                    patch.object(sys, "argv", ["pre-push", "origin", str(bare)]),
+                ):
+                    self.assertEqual(pre_push.main(run_validation=push_cli), 1)
+                self.assertIn("변경 파일 목록을 확인하지 못했습니다", err_diff.getvalue())
+            finally:
+                os.chdir(old_cwd)
+
+    def test_installed_shell_hooks_e2e_tool_only_skip_review_clis(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _bare = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "cli.log"
+            env = create_mock_review_clis(base / "bin", log_file)
+
+            # Real git commit, merge, and push for tool-only changes skip agy and codex
+            subprocess.run(["git", "checkout", "-b", "maintenance/e2e"], cwd=work, check=True, capture_output=True)
+            (work / "canvas-trace" / "WORKFLOW.md").write_text("# workflow v2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "canvas-trace/WORKFLOW.md"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-m", "chore: tool update"], cwd=work, env=env, check=True, capture_output=True)
+            subprocess.run(["git", "push", "-u", "origin", "maintenance/e2e"], cwd=work, env=env, check=True, capture_output=True)
+            self.assertFalse(log_file.exists())
+
+            # Tool-only non-ff merge also skips post-merge review CLI
+            subprocess.run(["git", "checkout", "-b", "maintenance/e2e-side", "main"], cwd=work, check=True, capture_output=True)
+            (work / "canvas-trace" / "install-state.json").write_text('{"v": 2}\n', encoding="utf-8")
+            subprocess.run(["git", "add", "canvas-trace/install-state.json"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-m", "chore: state file"], cwd=work, env=env, check=True, capture_output=True)
+            subprocess.run(["git", "checkout", "maintenance/e2e"], cwd=work, check=True, capture_output=True)
+            subprocess.run(["git", "merge", "--no-ff", "maintenance/e2e-side", "-m", "merge tool state"], cwd=work, env=env, check=True, capture_output=True)
+            self.assertFalse(log_file.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

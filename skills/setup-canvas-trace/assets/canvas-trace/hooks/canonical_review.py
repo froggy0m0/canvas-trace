@@ -8,13 +8,16 @@ from tempfile import NamedTemporaryFile
 
 from review_lock import open_review_lock, wait_for_review
 
+TOOL_PATH = "canvas-trace/"
+KNOWLEDGE_PATH = "canvas-trace/knowledge/"
 CANVAS_PATH = "canvas-trace/knowledge/canvases/"
 CANONICAL_PATH = "canvas-trace/knowledge/canonical/"
 INDEX_PATH = "canvas-trace/knowledge/index.md"
 
 COMMON_CRITERIA = (
     "대상 범위의 캔버스 요구사항과 유효한 정본을 근거로 삼아. "
-    "코드 관찰만으로 정책을 확정하지 말고, 명세와 구현 세부 사항을 구분해 판단해."
+    "코드 관찰만으로 정책을 확정하지 말고, 명세와 구현 세부 사항을 구분해 판단해. "
+    "canvas-trace/knowledge/ 밖의 canvas-trace/ 도구 파일 변경은 대상 프로젝트의 정본·명세 검토 대상에서 제외해."
 )
 
 AUTHORING_CRITERIA = (
@@ -45,15 +48,24 @@ def repository_root() -> Path:
     ).rstrip("\n"))
 
 
+def is_tool_path(path: str) -> bool:
+    return (
+        path.startswith(TOOL_PATH)
+        and path != "canvas-trace/knowledge"
+        and not path.startswith(KNOWLEDGE_PATH)
+    )
+
+
 def needs_review(commit_sha: str) -> bool:
     paths = subprocess.check_output(
         [
             "git", "diff-tree", "--root", "-m", "--no-commit-id",
-            "--name-only", "-r", "-z", commit_sha,
+            "--no-renames", "--name-only", "-r", "-z", commit_sha,
         ]
     ).decode(errors="surrogateescape").split("\0")
     return any(
         path
+        and not is_tool_path(path)
         and not path.startswith(CANONICAL_PATH)
         and (path.startswith(CANVAS_PATH) or not path.lower().endswith(".md"))
         for path in paths
