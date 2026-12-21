@@ -13,19 +13,20 @@ disable-model-invocation: true
 3. 관리 파일을 한 번에 배치한다.
    - 이 `SKILL.md`의 실제 경로(`realpath`)를 구하고, 파일이 있는 디렉터리에서 상위 2단계인 원본 저장소를 `<repo_root>`로 정한다. `<repo_root>/scripts/update_canvas_trace.py`가 존재하는지 확인한다. 대상 저장소의 Git 작업트리 루트를 `<target_dir>`로 정한다.
    - `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>" --dry-run`을 실행한다. `UPDATE`가 하나라도 나오면 즉시 멈추고 해당 경로를 보고한다. 기존 관리 파일을 덮어쓰려면 사용자가 `/update-canvas-trace`를 호출하도록 안내한다.
-   - 미리보기가 성공하고 `ADD`와 `UP_TO_DATE`만 나오면 `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>"`을 실행한다. 이 명령으로 훅과 실행 권한(`+x`), `push_work.py`, `open_pr.py`, `record_review.py`, `WORKFLOW.md`를 포함한 모든 관리 파일을 배치한다. 훅 연결은 초기 설치 푸시 후에 수행한다.
+   - 미리보기가 성공하고 `ADD`와 `UP_TO_DATE`만 나오면 `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>"`을 실행한다. 이 명령으로 훅과 실행 권한(`+x`), `push_work.py`, `open_pr.py`, `record_review.py`, `WORKFLOW.md`를 포함한 모든 관리 파일을 배치한다.
 4. 대상 저장소 루트에서 `python3 canvas-trace/push_work.py --help`가 실행되는지 확인한다. GitHub CLI(`gh`) 로그인 상태를 확인하고, 준비되지 않았다면 PR 생성에 필요한 조치를 보고한다.
-5. OKF 초기 인덱스와 `AGENTS.md` 라우팅 포인터를 준비하고 GitHub 설정을 연결한다.
+5. OKF 초기 인덱스와 `AGENTS.md` 라우팅 포인터를 준비한다.
    - **OKF 초기 인덱스 준비 (`canvas-trace/knowledge/index.md`):** 대상 저장소에 `canvas-trace/knowledge/index.md`나 기존 `knowledge/` 파일이 이미 있으면 덮어쓰지 않고 그대로 보존한다. `index.md`가 없을 때만 아래 「OKF 초기 인덱스 템플릿」으로 최소 `index.md`를 생성한다. (예시 정본을 실제 정책처럼 배포하거나 빈 디렉터리를 억지로 커밋하지 않는다.)
    - **`AGENTS.md` 포인터 반영:** 아래 「AGENTS.md 워크플로 포인터 반영」 절차에 따라 대상 저장소 `AGENTS.md`에 짧은 라우팅 포인터만 한 번 추가한다. 상세 절차는 `canvas-trace/WORKFLOW.md` 한 곳에서 관리한다.
-   - **후속 GitHub 연결 (대상 저장소 확정 후):** 적용할 실제 저장소가 정해진 뒤 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「GitHub 병합 검사 연결」 절차를 따른다.
-     - **포함 범위:** 비공개 GitHub App 설치, 인증 파일 배치, 첫 Check Run 확인, 저장소 squash 병합 전용·기본 커밋 메시지(`PR_TITLE`·`BLANK`) 설정, Ruleset 연결·병합 시험
-     - **원격 부재·권한 부족 시:** 로컬 설치와 검증을 계속하고 원격 설정 미실시로 보고한다.
-6. 신규 설치 파일을 커밋하고 푸시한 뒤 가이드 2단계에 따라 마지막으로 `core.hooksPath`를 연결한다. 같은 훅이 이미 연결되어 있으면 기존 설정을 사용한다.
-7. 이번 실행을 위해 만든 임시 작업 저장소와 로컬 베어 저장소에서 가이드의 로컬 검증을 수행한다. 검증 결과와 관계없이 생성한 두 저장소를 정리하고, 대상 저장소의 연결 상태와 실제로 확인한 시험 결과를 보고한다.
+6. 신규 설치 파일을 커밋한다(원격 저장소가 연결되어 있으면 푸시하고, 설치 PR로 분리하는 경우 PR 제출까지 완료한다). `core.hooksPath` 연결 여부·시점·완료 상태 구분은 가이드 2단계를 따른다. 같은 훅이 이미 연결되어 있으면 기존 설정을 사용한다.
+7. 이번 실행을 위해 만든 임시 작업 저장소와 로컬 베어 저장소에서 가이드의 로컬 검증을 수행한다. 검증 결과와 관계없이 생성한 두 저장소를 정리하고, 로컬 연결 상태와 시험 결과를 정리한다.
    - **임시 저장소에서 검증하는 범위:** 로컬 훅(`pre-commit` 코드 단독 커밋 차단 및 유효 캔버스 포함 커밋 통과, `post-commit`·`post-merge` 정본 갱신 결과 기록, `pre-push` 검증 통과)과 로컬 베어 저장소로의 실제 `push` 성공까지만 확인한다.
-   - **실제 GitHub 연결 후 검증하는 범위:** `canvas-trace/cross-review-main` Check Run 기록, `main` Ruleset의 웹·CLI 병합 차단·허용, 선행 병합 후 Strict 재검증, 직접·강제 `push` 차단은 임시 저장소에서 확인하지 않는다. 이 항목들은 실제 GitHub 저장소를 연결한 뒤 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「GitHub 병합 검사 연결」 절차에 따라 검증한다.
-   - **보고 구분:** 완료 보고에서는 임시 저장소의 로컬 검증 결과(모의 AI 응답 사용 여부 및 정본 갱신 `agy`·`pre-push` 검증 CLI의 실제 호출 확인 여부 포함)를 적고, 실제 GitHub 연결 검증은 수행했다면 그 결과를 별도로 적으며 수행하지 않았다면 미실시로 명시한다. 로컬 훅·`push` 검증만 통과한 상태를 원격 Check Run이나 병합 차단까지 검증된 것처럼 보고하지 않는다.
+   - **실제 GitHub 연결 후 검증하는 범위:** `canvas-trace/cross-review-main` Check Run 기록, `main` Ruleset의 웹·CLI 병합 차단·허용, 선행 병합 후 Strict 재검증, 직접·강제 `push` 차단은 임시 저장소에서 확인하지 않는다. 이 항목들은 실제 GitHub 저장소를 연결한 뒤 아래 8단계에서 검증한다.
+8. **후속 GitHub 연결 및 최종 완료 보고:** 적용할 실제 GitHub 저장소가 정해진 뒤 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「GitHub 병합 검사 연결」 절차를 따르고, 마지막으로 가이드 4단계 형식에 맞춰 최종 완료 보고를 작성한다.
+   - **설치 PR 분리 시:** 설치 작업만 별도 PR로 분리하는 경우, 사용자가 원격 연동을 함께 요청하지 않았다면 이 단계의 원격 설정·검증은 미실시로 두고 PR 병합 후 진행한다.
+   - **포함 범위:** 비공개 GitHub App 설치, 인증 파일 배치, 첫 Check Run 확인, 저장소 squash 병합 전용·기본 커밋 메시지(`PR_TITLE`·`BLANK`) 설정, Ruleset 연결·병합 시험을 포함한다.
+   - **미지원·미준비 환경 처리:** 원격 부재, App·인증 파일 미준비, 권한 부족, 요금제 미지원 등으로 진행할 수 없는 단계와 후속 의존 단계는 설치를 중단하지 않고 건너뛴다. 상세 선행조건과 보고 기준은 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「적용 범위와 미지원 환경 처리」를 따른다.
+   - **보고 구분:** 최종 완료 보고에서는 임시 저장소의 로컬 검증 결과(모의 AI 응답 사용 여부 및 정본 갱신 `agy`·`pre-push` 검증 CLI의 실제 호출 확인 여부 포함)와 실제 GitHub 연결 결과(완료·부분 적용·미실시)를 구분해 적는다. 로컬 훅·`push` 검증만 통과한 상태를 원격 Check Run이나 병합 차단까지 검증된 것처럼 보고하지 않는다.
 
 ## OKF 초기 인덱스 템플릿 (`canvas-trace/knowledge/index.md`)
 
