@@ -202,10 +202,18 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         self.assertIn("구현 세부 사항이 정본에서 생략된 것은 누락·불일치로 보지 않고 PASS", prompt)
         self.assertIn("비충돌 구현 세부 사항 과잉 수록", prompt)
         mismatch = next(line for line in prompt.splitlines() if line.startswith("MISMATCH는"))
-        self.assertIn("코드 위반, 캔버스 명세 누락·불일치, 또는 근거 없는 정본 정책 추가·변경·삭제", mismatch)
+        self.assertIn("코드 위반, 캔버스 명세 누락·불일치, 근거 없는 정본 정책 추가·변경·삭제", mismatch)
+        self.assertIn("또는 A→C에서 추가·의미 변경한 정본 명세의 캔버스 REASONS 근거 링크 누락·오연결 및 유지되는 정본 명세의 기존 유효 근거 링크 삭제", mismatch)
+        self.assertIn("단순 표현 교정·기존 정본에만 근거한 유지 항목 제외", mismatch)
+        self.assertIn("유지되는 정본 명세에서 기존 유효 근거 링크를 근거 없이 삭제한 경우", prompt)
+        self.assertIn("블록 아래 하나의 근거 줄을 공유하는 경우", prompt)
         advice = next(line for line in prompt.splitlines() if line.startswith("확정된 위반과 보류가 모두 없으면 PASS"))
         self.assertIn("문서에 명시적 요구가 없는 비표준 실행 환경이나 극단적 경계 가정은 차단 근거로 삼지 마", advice)
+        self.assertIn("근거 링크의 사소한 표기 차이", advice)
         self.assertIn("PASS 설명의 '참고 조언:'", advice)
+
+        workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
+        self.assertIn("④ `A→C`에서 추가하거나 의미를 변경한 정본 명세에 해당 캔버스 `REASONS` 근거 링크가 누락·오연결된 경우", workflow_text)
 
     def test_post_commit_prompt_and_workflow_doc_align_on_canonical_authoring_boundary(self) -> None:
         captured: list[str] = []
