@@ -35,8 +35,9 @@ def review_commit(
         "files에는 canvas-trace/knowledge/canonical/ 아래에서 추가하거나 수정할 Markdown 파일만 넣어. "
         "(canvas-trace/knowledge/index.md는 스크립트가 자동 등록하므로 files에 넣지 마.) "
         "각 정본 파일 맨 위에는 YAML frontmatter로 type: Canonical과 비어 있지 않은 title, description을 반드시 넣고 "
-        "(tags·sources는 필요할 때만 선택), 캔버스가 근거인 기준 문단이나 목록 아래에는 독립된 줄로 "
-        "'근거 · [캔버스 파일명](../canvases/상대경로) (REASONS 번호·주제)' 형식을 적어."
+        "(tags·sources는 필요할 때만 선택), 캔버스가 근거인 기준 문단·목록·표 아래에는 독립된 줄로 "
+        "'근거 · [캔버스 파일명](../canvases/상대경로) (REASONS 번호·주제)' 형식을 적어. "
+        "표와 근거 줄 사이에는 빈 줄을 두고, 서로 다른 결정에 근거하는 명세가 한 표에 함께 있으면 표 셀에 넣지 말고 표 아래 근거 줄에 해당 링크를 모두 유지해."
     )
     try:
         root = repository_root()
