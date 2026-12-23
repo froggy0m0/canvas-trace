@@ -280,7 +280,7 @@ print(json.dumps(response))
                         "base": "main",
                         "title": "Work",
                         "body": body,
-                        "draft": False,
+                        "draft": True,
                     })
                     payload_file.unlink()
                     self.assertEqual(list(work.rglob("__pycache__")), [])
