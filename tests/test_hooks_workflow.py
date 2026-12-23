@@ -199,7 +199,9 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         self.assertIn("심각도 순위(MISMATCH > INCONCLUSIVE > PASS)", prompt)
         self.assertIn("A의 기존 유효 정본·선행 캔버스(이번 변경으로 대체되지 않은 항목)와 A에서 C까지의 캔버스 결정", prompt)
         self.assertIn("추가·변경·삭제", prompt)
-        self.assertIn("구현 세부 사항이 정본에서 생략된 것은 누락·불일치로 보지 않고 PASS", prompt)
+        self.assertIn("구현 세부 사항이 정본에서 생략된 것은 누락·불일치로 보지 않아", prompt)
+        self.assertIn("기존 유효 기준에 어긋나지 않고 새로운 외부 정책에도 해당하지 않는 구현 세부 사항과 플랫폼·런타임·프레임워크의 기본 동작은 차단 사유(MISMATCH·INCONCLUSIVE)로 삼지 마", prompt)
+        self.assertIn("등가성을 완전히 증명할 수 없다는 이유만으로 INCONCLUSIVE 사유로 삼지 마", prompt)
         self.assertIn("비충돌 구현 세부 사항 과잉 수록", prompt)
         mismatch = next(line for line in prompt.splitlines() if line.startswith("MISMATCH는"))
         self.assertIn("코드 위반, 캔버스 명세 누락·불일치, 근거 없는 정본 정책 추가·변경·삭제", mismatch)
@@ -211,9 +213,13 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         self.assertIn("문서에 명시적 요구가 없는 비표준 실행 환경이나 극단적 경계 가정은 차단 근거로 삼지 마", advice)
         self.assertIn("근거 링크의 사소한 표기 차이", advice)
         self.assertIn("PASS 설명의 '참고 조언:'", advice)
+        self.assertIn("차단 사유와 구분된 간결한 참고 조언", prompt)
+        self.assertIn("필수 적용 기준의 확정·검증 근거 부족은 참고 조언으로 완화하지 마", prompt)
 
         workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
         self.assertIn("④ `A→C`에서 추가하거나 의미를 변경한 정본 명세에 해당 캔버스 `REASONS` 근거 링크가 누락·오연결된 경우", workflow_text)
+        self.assertIn("구현 세부 사항과 플랫폼·런타임·프레임워크의 기본 동작은 차단 사유로 삼지 않으며", workflow_text)
+        self.assertIn("등가성을 완전히 증명할 수 없다는 이유만으로", workflow_text)
 
     def test_post_commit_prompt_and_workflow_doc_align_on_canonical_authoring_boundary(self) -> None:
         captured: list[str] = []
