@@ -25,7 +25,7 @@ def review_commit(
 ) -> int:
     prompt = (
         "외부 스킬 문서를 열거나 서브에이전트에 위임하지 말고 직접 검토해.\n"
-        f"커밋 {commit_sha}에 저장된 변경과 해당 커밋의 캔버스·정본을 읽어 "
+        f"커밋 {commit_sha}에 저장된 변경과 해당 커밋의 캔버스·정본·용어집(존재 시)을 읽어 "
         "정본 갱신이 필요한지 검토해. 변경 근거는 지정된 커밋에서 읽어. "
         f"{COMMON_CRITERIA} {AUTHORING_CRITERIA} "
         "파일을 수정하거나 커밋하지 마. 첫 줄에는 NO_UPDATE, UPDATE_NEEDED, INCONCLUSIVE 중 하나만 적어. "

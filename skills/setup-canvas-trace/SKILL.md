@@ -35,10 +35,11 @@ disable-model-invocation: true
 ```markdown
 # Knowledge Index
 
-이 디렉터리는 프로젝트의 작업 캔버스와 정본 문서를 관리한다.
+이 디렉터리는 프로젝트의 작업 캔버스, 정본 문서, 용어집을 관리한다.
 
 - 작업 캔버스: `canvas-trace/knowledge/canvases/YYYY-MM-DD_작업명.md`
 - 정본 문서: `canvas-trace/knowledge/canonical/주제명.md`
+- 용어집: `canvas-trace/knowledge/glossary.md` (첫 용어 확정 시 생성)
 - 작업 시작·캔버스 작성·커밋 복구·PR 교차검토 절차: [에이전트 작업 흐름 실행 지침](../WORKFLOW.md)
 
 ## 등록된 정본
@@ -63,6 +64,6 @@ disable-model-invocation: true
 ## Canvas Trace
 
 이 저장소는 `canvas-trace` 작업 흐름을 따른다.
-- 작업 시작(정본 확인·캔버스 작성), 로컬 커밋·복구, 대상 브랜치·검증자 설정: [canvas-trace/WORKFLOW.md](canvas-trace/WORKFLOW.md)의 「작업 시작과 로컬 커밋·푸시」를 따른다.
+- 작업 시작(정본·용어집 확인, 캔버스 작성), 로컬 커밋·복구, 대상 브랜치·검증자 설정: [canvas-trace/WORKFLOW.md](canvas-trace/WORKFLOW.md)의 「작업 시작과 로컬 커밋·푸시」를 따른다.
 - 브랜치 푸시(`push_work.py`), 신규 PR 초안 제출(`DRAFT_REQUIRED` → `open_pr.py`), PR 교차검토 및 Check Run 기록(`record_review.py`): [canvas-trace/WORKFLOW.md](canvas-trace/WORKFLOW.md)의 「PR 교차검토와 병합」을 따른다.
 ```
