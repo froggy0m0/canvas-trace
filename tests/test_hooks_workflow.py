@@ -205,10 +205,12 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         self.assertIn("비충돌 구현 세부 사항 과잉 수록", prompt)
         mismatch = next(line for line in prompt.splitlines() if line.startswith("MISMATCH는"))
         self.assertIn("코드 위반, 캔버스 명세 누락·불일치, 근거 없는 정본 정책 추가·변경·삭제", mismatch)
-        self.assertIn("또는 A→C에서 추가·의미 변경한 정본 명세의 캔버스 REASONS 근거 링크 누락·오연결 및 유지되는 정본 명세의 기존 유효 근거 링크 삭제", mismatch)
-        self.assertIn("단순 표현 교정·기존 정본에만 근거한 유지 항목 제외", mismatch)
+        self.assertIn("A→C에서 추가·의미 변경한 정본 명세의 캔버스 REASONS 근거 링크 누락·오연결", mismatch)
+        self.assertIn("유지되는 정본 명세의 기존 유효 근거 링크 무단 삭제", mismatch)
+        self.assertIn("단순 표현 교정·기존 정본에만 근거한 유지 항목에는 신규 근거 링크를 요구하지 않아", prompt)
+        self.assertIn("기존 유효 근거 링크 무단 삭제는 이 예외와 관계없이 MISMATCH", prompt)
         self.assertIn("유지되는 정본 명세에서 기존 유효 근거 링크를 근거 없이 삭제한 경우", prompt)
-        self.assertIn("블록 아래 하나의 근거 줄을 공유하는 경우", prompt)
+        self.assertIn("블록 아래 하나의 근거 줄을 공유할 수 있어", prompt)
         advice = next(line for line in prompt.splitlines() if line.startswith("확정된 위반과 보류가 모두 없으면 PASS"))
         self.assertIn("문서에 명시적 요구가 없는 비표준 실행 환경이나 극단적 경계 가정은 차단 근거로 삼지 마", advice)
         self.assertIn("근거 링크의 사소한 표기 차이", advice)
@@ -217,9 +219,24 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         self.assertIn("필수 적용 기준의 확정·검증 근거 부족은 참고 조언으로 완화하지 마", prompt)
 
         workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
-        self.assertIn("④ `A→C`에서 추가하거나 의미를 변경한 정본 명세에 해당 캔버스 `REASONS` 근거 링크가 누락·오연결된 경우", workflow_text)
-        self.assertIn("구현 세부 사항과 플랫폼·런타임·프레임워크의 기본 동작은 차단 사유로 삼지 않으며", workflow_text)
-        self.assertIn("등가성을 완전히 증명할 수 없다는 이유만으로", workflow_text)
+        sections = dict(re.findall(r"^\* \*\*([^\n]+?):\*\*\n((?:^  [^\n]+\n)+)", workflow_text, re.MULTILINE))
+        self.assertIn(
+            "`A→C`에서 추가·의미 변경한 정본 명세에 캔버스 `REASONS` 근거 링크가 누락·오연결",
+            sections["명세·근거"],
+        )
+        self.assertIn("유지 명세의 기존 유효 링크를 근거 없이 삭제", sections["명세·근거"])
+        nonblocking = sections["명세·근거"].partition("**제외·비차단:**")[2]
+        self.assertIn("유지 항목의 신규 링크 추가", nonblocking)
+        self.assertIn("구현 세부 사항", nonblocking)
+        self.assertIn("유효 기준이 별도로 재정의하지 않은 플랫폼·런타임·프레임워크의 기본 동작", nonblocking)
+        self.assertIn("승인된 대체 없이 등록된 지양 표현", sections["용어집"])
+        self.assertIn("변경되지 않은 과거 캔버스(역사적 기록)", sections["용어집"])
+        self.assertIn("유효 기준과 충돌하지 않는 단독 용어집 추가·정리", sections["용어집"])
+        self.assertIn("유효 기준 위반 정황이 없는 내부 최적화의 등가성 미증명", sections["유효 기준 확정 (`INCONCLUSIVE` / `⚠️`)"])
+        self.assertIn(
+            "PR 제목·본문과 실제 커밋의 명백한 불일치 및 `file://` 등 로컬 경로 링크 잔존",
+            sections["PR 교차검토 전용 차단"],
+        )
 
     def test_post_commit_prompt_and_workflow_doc_align_on_canonical_authoring_boundary(self) -> None:
         captured: list[str] = []
@@ -278,7 +295,6 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         self.assertIn("`MISMATCH` > `INCONCLUSIVE` > `PASS`", workflow_text)
         self.assertIn("추가·변경·삭제", workflow_text)
         self.assertIn("`pre-push` 출력은 이 단계 서브에이전트에 미리 넘기지 않고", workflow_text)
-        self.assertIn("PR 제목·본문과 실제 커밋의 명백한 불일치 및 `file://` 등 로컬 경로 링크 잔존도 차단 대상", workflow_text)
         self.assertNotIn("캔버스·코드에 없는", workflow_text)
 
         with (
@@ -288,6 +304,49 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
             pre_push.validate_change("base", "head")
         self.assertIn("NO_UPDATE로 기록해 pre-push에 맡겨", prompt)
         self.assertIn("A의 기존 정본·선행 캔버스(`git show A:...`)와 A→C의 캔버스 결정", run_prompt.call_args.args[0])
+
+    def test_post_commit_prompt_and_workflow_agree_on_read_only_glossary(self) -> None:
+        run_cli = Mock(return_value="NO_UPDATE\n갱신 없음")
+        with (
+            patch.object(post_commit, "repository_root", return_value=SOURCE_DIR),
+            patch.object(post_commit, "save_result"),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(post_commit.review_commit("source", run_cli=run_cli), 0)
+
+        prompt = run_cli.call_args.args[0]
+        self.assertIn("canvas-trace/knowledge/glossary.md가 있으면 읽기 전용으로 참조해 표준 용어를 유지", prompt)
+        self.assertIn("등록된 지양 표현을 피해", prompt)
+        self.assertIn("용어집 자체는 자동 수정안(files)에 넣지 마", prompt)
+        self.assertIn("files에는 canvas-trace/knowledge/canonical/ 아래", prompt)
+
+        workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
+        self.assertIn("`canvas-trace/knowledge/glossary.md`", workflow_text)
+        self.assertIn("`post-commit`은 `glossary.md`를 자동 수정하지 않고 읽기 전용으로만 참조", workflow_text)
+
+    def test_pre_push_prompt_scopes_glossary_validation(self) -> None:
+        with (
+            patch.dict(os.environ, {"CANVAS_TRACE_PRE_PUSH_REVIEWER": "codex"}),
+            patch.object(cli_chatgpt, "run_prompt", return_value="PASS") as run_prompt,
+        ):
+            self.assertEqual(pre_push.validate_change("base", "head"), "PASS")
+
+        prompt = run_prompt.call_args.args[0]
+        for criterion in (
+            "A 시점의 기존 용어집(canvas-trace/knowledge/glossary.md, 존재 시)과 A→C의 용어집 변경",
+            "서로 다른 개념을 혼동해 정책·명세·코드 정합성이 어긋났거나",
+            "A→C에서 새로 작성·수정한 기준 문구(정본의 제목·정의·규범 문장, 캔버스의 요구사항·결정)에 "
+            "승인된 대체 없이 용어집에 등록된 지양 표현을 사용했으면 MISMATCH",
+            "REASONS에 명시적으로 승인된 용어 등록·이름 변경·정의 변경·폐기가 용어집에 누락",
+            "용어집과 캔버스·정본의 정의가 충돌해 유효 기준을 확정할 수 없으면 INCONCLUSIVE",
+            "용어집의 지양 표현 설명 칸, 인용, 변경되지 않은 과거 캔버스(역사적 기록), 기존 코드·API 식별자",
+            "용어집 관련 MISMATCH는 위 용어집 검증 기준과 예외를 적용해 판단해",
+            "주변 일반 설명 문구, 용어집에 미등록된 사소한 표현 흔들림은 지양 표현 차단 대상에서 제외",
+            "기존 유효 정본·캔버스와 충돌하지 않는 단독 용어집 추가·정리를 허용",
+            "다른 위반이나 보류가 없다면 PASS",
+        ):
+            with self.subTest(criterion=criterion):
+                self.assertIn(criterion, prompt)
 
     def test_pre_push_pass_prints_advice_to_stderr(self) -> None:
         cases = (
@@ -331,6 +390,34 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
                 validate.assert_called_once_with("base", "head")
                 for message in messages:
                     self.assertIn(message, stderr.getvalue())
+
+    def test_pre_push_validates_glossary_only_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                subprocess.run(["git", "checkout", "-b", "feat/glossary"], check=True, capture_output=True)
+                path = canonical_review.GLOSSARY_PATH
+                glossary = work / path
+                glossary.parent.mkdir(parents=True)
+                glossary.write_text("# 용어집\n\n- 명세\n", encoding="utf-8")
+                subprocess.run(["git", "add", path], check=True)
+                subprocess.run(["git", "commit", "-m", "용어집 추가"], check=True, capture_output=True)
+                tip = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                ref = "refs/heads/feat/glossary"
+                update = f"{ref} {tip} {ref} {'0' * len(tip)}\n"
+                for verdict, expected in (("PASS", 0), ("MISMATCH", 1)):
+                    with self.subTest(verdict=verdict):
+                        validate = Mock(return_value=f"{verdict}\n용어집 검증 결과")
+                        stderr = io.StringIO()
+                        with (
+                            patch.object(sys, "argv", ["pre-push", "origin", "origin"]),
+                            patch.object(sys, "stdin", io.StringIO(update)),
+                            contextlib.redirect_stderr(stderr),
+                        ):
+                            self.assertEqual(pre_push.main(run_validation=validate), expected, stderr.getvalue())
+                        validate.assert_called_once_with(base, tip)
 
     def test_pre_push_blocks_earlier_failed_review_before_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -975,6 +1062,53 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
                 self.assertEqual(pre_commit.main(), 0)
             finally:
                 os.chdir(old_cwd)
+
+    def test_glossary_only_add_and_edit_skip_canvas_and_canonical_review(self) -> None:
+        path = "canvas-trace/knowledge/glossary.md"
+        self.assertEqual(canonical_review.GLOSSARY_PATH, path)
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                glossary = work / path
+                glossary.parent.mkdir(parents=True)
+                for content in ("# 용어집\n", "# 용어집\n\n- 명세\n"):
+                    with self.subTest(content=content):
+                        glossary.write_text(content, encoding="utf-8")
+                        subprocess.run(["git", "add", path], check=True)
+                        self.assertEqual(pre_commit.main(), 0)
+                        subprocess.run(["git", "commit", "-m", "용어집 갱신"], check=True, capture_output=True)
+                        self.assertFalse(canonical_review.needs_review("HEAD"))
+
+    def test_initial_index_template_matches_setup_skill(self) -> None:
+        skill = SOURCE_DIR.parents[1] / "SKILL.md"
+        match = re.search(r"```markdown\n(# Knowledge Index\n.*?)```", skill.read_text(encoding="utf-8"), re.DOTALL)
+        self.assertIsNotNone(match)
+        self.assertEqual(canonical_commit.INITIAL_INDEX_TEMPLATE, match.group(1))
+        self.assertIn("- 용어집: `canvas-trace/knowledge/glossary.md` (첫 용어 확정 시 생성)", match.group(1))
+
+    def test_post_commit_rejects_entire_proposal_containing_glossary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                canonical_path = f"{canonical_review.CANONICAL_PATH}rule.md"
+                glossary_path = canonical_review.GLOSSARY_PATH
+                content = "---\ntype: Canonical\ntitle: 규칙\ndescription: 설명\n---\n\n본문\n"
+                proposal = json.dumps({
+                    "reason": "정본과 용어집 갱신",
+                    "files": {canonical_path: content, glossary_path: content},
+                })
+
+                run_cli = Mock(return_value=f"UPDATE_NEEDED\n{proposal}")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(post_commit.review_commit(source, run_cli=run_cli), 1)
+                result = json.loads(canonical_review.result_path(source).read_text(encoding="utf-8"))
+                self.assertEqual(result["status"], "failed")
+                self.assertIn(f"정본 Markdown 파일만 수정할 수 있습니다: {glossary_path}", result["reason"])
+                for path in (canonical_path, glossary_path, canonical_review.INDEX_PATH):
+                    self.assertFalse((work / path).exists(), path)
+                self.assertEqual(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(), source)
+                self.assertEqual(subprocess.check_output(["git", "status", "--porcelain"], text=True), "")
 
     def test_canonical_commit_validates_okf_and_auto_registers_index_without_duplicates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
