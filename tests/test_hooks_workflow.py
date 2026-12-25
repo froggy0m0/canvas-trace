@@ -280,6 +280,26 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
         workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
         for heading in ("## 공통 가독성·문체 가이드", "#### 정본 작성 기준", "### 검증 및 교차검토 판정 기준"):
             self.assertIn(heading, workflow_text)
+        for criterion in (
+            "독립적으로 확인·적용하는 규칙을 접속사나 긴 괄호로 이어 붙이지",
+            "각각 단일 규칙이나 짧은 설명으로 끝나는 항목이 여럿이면",
+            "독립 규칙이 하나인 항목은 추가로 나누지",
+            "한 라벨 아래 독립 규칙이 둘 이상이면",
+            "목록은 기본 2단을 권장하며",
+            "3단 이상으로 깊어지면 여러 라벨을 묶는 상위 주제 불릿을 현재 상위 제목보다 한 단계 낮은 소제목으로 승격하는 방안을 우선 검토",
+            "필수 템플릿·번호 절차와 앞뒤 항목의 논리적 소속을 우선 보존",
+            "조건–결과 대응이나 다중 조건·속성 비교에는",
+        ):
+            with self.subTest(authoring_criterion=criterion):
+                self.assertIn(criterion, workflow_text)
+                self.assertIn(criterion, prompt)
+        self.assertIn("`**라벨:** 설명` 형태로 나눈다", workflow_text)
+        self.assertIn("'**라벨:** 설명' 하위 목록으로 쓰고", prompt)
+        self.assertIn("`**라벨**` 아래 하위 불릿으로 분리", workflow_text)
+        self.assertIn("'**라벨**' 아래 하위 불릿으로 분리", prompt)
+        self.assertIn("가독성 권고 위반 자체는 검증 차단 사유로 추가하지 않는다", workflow_text)
+        self.assertNotIn("조건·예외가 여럿이면 한 줄 도입 아래", prompt)
+        self.assertNotIn("가이드 절 자체", prompt)
         self.assertIn("한 블록 한 주제 · 라벨형 하위 목록", workflow_text)
         self.assertIn("기존 승인 정책에 따라 정본 기록 대상으로 확정된 명세", workflow_text)
         self.assertIn("##### 기록 대상과 생략 대상 판별", workflow_text)
