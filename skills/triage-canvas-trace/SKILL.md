@@ -72,4 +72,4 @@ python3 -B -m unittest discover -s tests -v
 
 - **설치 사본 비동기화:** `test_distribution_assets.py`가 통과해도 이미 다른 프로젝트에 설치된 훅이나 `AGENTS.md`는 자동으로 바뀌지 않는다.
 - **Git URL 재작성과 테스트 경계:** `git remote get-url --push`는 `insteadOf`/`pushInsteadOf` 설정에 따라 로컬 경로를 반환할 수 있어 `push_work.py`의 GitHub URL 검사에서 막힐 수 있다. `push_work.py` 인자 전달은 단위 테스트로, PR 생성은 실제 로컬 `push` 후 `open_pr.py`에 `--title`·`--body-file`을 넘기는 서브프로세스 실행으로 검증한다.
-- **SHA 고정으로 못 잡는 PR 설명 변경:** PR 제목·본문은 `head_sha`·`base_sha`가 그대로여도 수정될 수 있다. 설명 불일치나 재검토 누락을 조사할 때는 커밋 쌍과 함께 당시 PR 제목·본문을 같이 확보한다.
+- **SHA 고정으로 못 잡는 PR 설명 변경:** `record_review.py`는 기록 시점에 `pr_text_sha256`을 대조하고 Check Run 요약에 남기지만, Check Run 기록 완료 이후에 PR 제목·본문만 수정된 경우는 `head_sha`·`base_sha`가 그대로라 자동 감지되지 않는다. 설명 불일치나 재검토 누락을 조사할 때는 커밋 쌍·Check Run 요약의 해시와 함께 당시 PR 제목·본문을 같이 확보한다.
