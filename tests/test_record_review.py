@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -24,11 +25,13 @@ spec.loader.exec_module(review)
 HEAD = "a" * 40
 BASE = "b" * 40
 APP_ID = 7
+TEXT_HASH = hashlib.sha256(b'["Title","Body"]').hexdigest()
 
 
 class MockGitHub:
     def __init__(self):
-        self.pr = {"state": "open", "base": {"ref": "main", "sha": BASE}, "head": {"sha": HEAD}}
+        self.pr = {"state": "open", "title": "Title", "body": "Body",
+                   "base": {"ref": "main", "sha": BASE}, "head": {"sha": HEAD}}
         self.runs = []
         self.calls = []
         self.timeout_after_create = False
@@ -61,13 +64,13 @@ class RecordReviewTests(unittest.TestCase):
         self.github = MockGitHub()
         self.result = {
             "repository": "owner/repo", "pr_number": 42, "base_ref": "main",
-            "head_sha": HEAD, "base_sha": BASE, "verdict": "pass",
+            "head_sha": HEAD, "base_sha": BASE, "pr_text_sha256": TEXT_HASH, "verdict": "pass",
             "evidence": dict.fromkeys(review.REVIEW_ITEMS, "fixture evidence"),
         }
 
-    def record(self, *, stdout=None, **changes):
+    def record(self, *, stdout=None, stderr=None, **changes):
         with patch.object(review, "api", self.github.request):
-            with contextlib.redirect_stdout(stdout if stdout is not None else io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stdout(stdout if stdout is not None else io.StringIO()), contextlib.redirect_stderr(stderr or io.StringIO()):
                 return review.record_review(self.result | changes, APP_ID, "test-installation-token")
 
     def test_publish_pass_and_reuse_existing_success(self):
@@ -89,6 +92,89 @@ class RecordReviewTests(unittest.TestCase):
         self.assertEqual((check["name"], check["status"], check["conclusion"]),
                          ("canvas-trace/cross-review-main", "completed", "success"))
         self.assertIn(BASE, check["output"]["summary"])
+        self.assertIn(f"pr_text_sha256: `{TEXT_HASH}`", check["output"]["summary"])
+
+    def test_changed_text_blocks_publish_and_invalidates_previous_success(self):
+        for field in ("title", "body"):
+            with self.subTest(field=field):
+                self.github = MockGitHub()
+                original = self.github.pr[field]
+                self.github.pr[field] += " "
+                self.assertEqual(self.record(), 1)
+                self.assertEqual(self.github.writes(), [])
+                self.github.pr[field] = original
+                self.assertEqual(self.record(), 0)
+                self.github.pr[field] += " "
+                self.assertEqual(self.record(), 1)
+                self.assertEqual(self.github.runs[0]["conclusion"], "action_required")
+
+    def test_old_retry_preserves_new_success_for_text_or_base(self):
+        for field in ("body", "base"):
+            with self.subTest(field=field):
+                self.github = MockGitHub()
+                self.assertEqual(self.record(), 0)
+                if field == "body":
+                    self.github.pr["body"] = "New"
+                    changes = {"pr_text_sha256": hashlib.sha256(b'["Title","New"]').hexdigest()}
+                else:
+                    self.github.pr["base"]["sha"] = "c" * 40
+                    changes = {"base_sha": "c" * 40}
+                self.assertEqual(self.record(**changes), 0)
+                stderr = io.StringIO()
+                self.assertEqual(self.record(stderr=stderr), 1)
+                self.assertIn("기존 success를 유지", stderr.getvalue())
+                self.assertEqual(self.github.writes(), ["POST", "PATCH"])
+                self.assertEqual(self.github.runs[0]["conclusion"], "success")
+
+    def test_legacy_summary_does_not_protect_success(self):
+        self.assertEqual(self.record(), 0)
+        run = self.github.runs[0]
+        run["output"]["summary"] = run["output"]["summary"].split("pr_text_sha256:")[0] + (
+            f"evidence\n\nBase: `{BASE}`\n\npr_text_sha256: `{TEXT_HASH}`")
+        self.assertEqual(self.record(pr_text_sha256="0" * 64), 1)
+        self.assertEqual(run["conclusion"], "action_required")
+
+    def test_fetch_pr_normalizes_null_and_preserves_raw_text(self):
+        for body in (None, "", " 한글 😃\r\n", " 한글 😃\n", " 한글 😃"):
+            with self.subTest(body=body):
+                self.github.pr.update(title='제목 "A"', body=body)
+                stdout = io.StringIO()
+                with patch("sys.argv", [str(SCRIPT), "--fetch-pr", "owner/repo", "42"]), \
+                     patch.object(review, "installation_auth", return_value=(APP_ID, "test-installation-token")) as auth, \
+                     patch.object(review, "api", self.github.request), contextlib.redirect_stdout(stdout):
+                    self.assertEqual(review.main(), 0)
+                auth.assert_called_once_with("owner/repo", read_only=True)
+                encoded = json.dumps(['제목 "A"', body or ""], ensure_ascii=False, separators=(",", ":")).encode()
+                self.assertEqual(json.loads(stdout.getvalue()), {
+                    "repository": "owner/repo", "pr_number": 42, "base_ref": "main",
+                    "head_sha": HEAD, "base_sha": BASE, "title": '제목 "A"', "body": body or "",
+                    "pr_text_sha256": hashlib.sha256(encoded).hexdigest(),
+                })
+        self.assertEqual(self.github.calls, [("GET", "repos/owner/repo/pulls/42")] * 5)
+
+    def test_rejects_closed_pr_and_invalid_text(self):
+        for change in ({"state": "closed"}, {"title": None}, {"body": False}, {"body": []}):
+            with self.subTest(change=change):
+                self.github = MockGitHub()
+                self.github.pr.update(change)
+                with self.assertRaises(ValueError):
+                    self.record()
+                self.assertEqual(self.github.writes(), [])
+
+    def test_rejects_missing_or_invalid_hash_before_authentication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "result.json"
+            for digest in (None, "A" * 64, "0" * 63, "0" * 65, "z" * 64, 123):
+                data = dict(self.result)
+                if digest is None:
+                    del data["pr_text_sha256"]
+                else:
+                    data["pr_text_sha256"] = digest
+                path.write_text(json.dumps(data))
+                with self.subTest(digest=digest), patch("sys.argv", [str(SCRIPT), str(path)]), \
+                     patch.object(review, "installation_auth") as auth, contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(review.main(), 1)
+                    auth.assert_not_called()
 
     def test_non_main_base_uses_separate_check_name(self):
         self.github.pr["base"]["ref"] = "feat/A"
@@ -111,15 +197,19 @@ class RecordReviewTests(unittest.TestCase):
         self.assertEqual(self.record(), 1)
         self.assertEqual(self.github.writes(), [])
 
-    def test_changed_target_or_base_invalidates_success(self):
-        for key, value in (("ref", "release"), ("sha", "c" * 40)):
-            with self.subTest(key=key):
-                self.github = MockGitHub()
-                self.assertEqual(self.record(), 0)
-                self.github.pr["base"][key] = value
-                self.assertEqual(self.record(), 1)
-                self.assertEqual(self.github.writes(), ["POST", "PATCH"])
-                self.assertEqual(self.github.runs[0]["conclusion"], "action_required")
+    def test_changed_base_sha_invalidates_success(self):
+        self.assertEqual(self.record(), 0)
+        self.github.pr["base"]["sha"] = "c" * 40
+        self.assertEqual(self.record(), 1)
+        self.assertEqual(self.github.writes(), ["POST", "PATCH"])
+        self.assertEqual(self.github.runs[0]["conclusion"], "action_required")
+
+    def test_retarget_same_base_and_text_rejects_request_but_preserves_success(self):
+        self.assertEqual(self.record(), 0)
+        self.github.pr["base"]["ref"] = "release"
+        self.assertEqual(self.record(), 1)
+        self.assertEqual(self.github.writes(), ["POST"])
+        self.assertEqual(self.github.runs[0]["conclusion"], "success")
 
     def test_nonpassing_verdict_replaces_earlier_success(self):
         for verdict, conclusion in (("fail", "failure"), ("inconclusive", "action_required")):
@@ -155,13 +245,17 @@ class RecordReviewTests(unittest.TestCase):
                     return {"id": 21}
                 self.assertEqual((method, endpoint), ("POST", "app/installations/21/access_tokens"))
                 self.assertEqual(payload, {
-                    "repositories": ["repo"], "permissions": {"checks": "write", "pull_requests": "read"},
+                    "repositories": ["repo"], "permissions": expected_permissions,
                 })
                 return {"token": "test-installation-token"}
 
             with patch.dict(os.environ, {"CANVAS_TRACE_CONFIG_DIR": folder}):
                 with patch.object(review, "api", side_effect=authenticate):
+                    expected_permissions = {"checks": "write", "pull_requests": "read"}
                     self.assertEqual(review.installation_auth("owner/repo"), (APP_ID, "test-installation-token"))
+                    expected_permissions = {"pull_requests": "read"}
+                    self.assertEqual(review.installation_auth("owner/repo", read_only=True),
+                                     (APP_ID, "test-installation-token"))
 
     def test_cli_reads_bare_filename_from_git_review_directory(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -195,9 +289,11 @@ class RecordReviewTests(unittest.TestCase):
             previous = Path.cwd()
             try:
                 os.chdir(caller)
-                for argument, expected in (("./foo.json", local_result), ("foo.json", self.result)):
+                for argument, expected in ((["--result-file", "./foo.json"], local_result),
+                                           (["--result-file", "foo.json"], self.result),
+                                           (["foo.json"], local_result)):
                     with self.subTest(argument=argument):
-                        with patch("sys.argv", [str(SCRIPT), "--result-file", argument]), \
+                        with patch("sys.argv", [str(SCRIPT), *argument]), \
                              patch.object(review, "installation_auth", return_value=(APP_ID, "token")), \
                              patch.object(review, "record_review", return_value=0) as record:
                             self.assertEqual(review.main(), 0)

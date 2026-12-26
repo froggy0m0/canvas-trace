@@ -257,11 +257,11 @@ git config --local canvasTrace.prePushReviewer gemini
      * **`open_pr.py` 검증·게시:** 대상 브랜치, 원격 작업 브랜치의 SHA 일치 여부, 기존 PR 여부, 제목·본문의 로컬 경로 링크 포함 여부를 확인한 뒤 전달받은 본문을 그대로 Draft PR로 게시한다.
    * **완료 기준:** `pre-push` 검증이 통과하고 기존 PR 또는 신규 PR URL을 확보한다. PR URL을 확보하면 바로 2단계 교차검토를 시작한다.
 
-2. **검토 기준 버전 고정 및 대조:** PR의 현재 대상 브랜치 이름(`base_ref`), 작업 브랜치 끝 커밋(`head_sha`), 대상 브랜치 끝 커밋(`base_sha`)과 최신 PR 제목·본문 원문을 확인하고, 해당 커밋 조합의 코드·캔버스·정본·용어집(`canvas-trace/knowledge/glossary.md`, 존재 시)과 대상 브랜치의 선행 관련 변경을 대조한다.
+2. **검토 기준 버전 고정 및 대조:** PR의 현재 대상 브랜치 이름(`base_ref`), 작업 브랜치 끝 커밋(`head_sha`), 대상 브랜치 끝 커밋(`base_sha`), 최신 PR 제목·본문 원문과 원문 해시(`pr_text_sha256`)를 확보하고, 해당 커밋 조합의 코드·캔버스·정본·용어집(`canvas-trace/knowledge/glossary.md`, 존재 시)과 대상 브랜치의 선행 관련 변경을 대조한다.
    ```sh
-   gh api repos/<OWNER>/<REPO>/pulls/<PR번호> --jq '{base_ref: .base.ref, base_sha: .base.sha, head_sha: .head.sha, title: .title, body: .body}'
+   python3 canvas-trace/record_review.py --fetch-pr <OWNER/REPO> <PR번호>
    ```
-   * **새 컨텍스트 검토(권장):** 작업 편향을 줄이기 위해 가능하면 독립된 새 컨텍스트(서브에이전트)에서 대조를 수행한다. PR 제목·본문은 요약하지 말고 **생략 없는 원문 전체**를 직접 조회하거나 그대로 전달하되 **미검증 주장으로 취급해 반드시 실제 커밋된 코드·캔버스·정본과 대조**한다. (독립 교차검토가 오염되지 않도록 `pre-push` 출력은 이 단계 서브에이전트에 미리 넘기지 않고 4단계 최종 보고 시점에 메인 에이전트가 합산한다.)
+   * **새 컨텍스트 검토(권장):** 작업 편향을 줄이기 위해 가능하면 독립된 새 컨텍스트(서브에이전트)에서 대조를 수행한다. `--fetch-pr`로 확보한 PR 제목·본문은 요약하지 말고 **생략 없는 원문 전체**를 그대로 전달하되 **미검증 주장으로 취급해 반드시 실제 커밋된 코드·캔버스·정본과 대조**한다. 확보한 `pr_text_sha256`은 검토 회차 동안 유지해 결과 JSON에 그대로 기록한다. (독립 교차검토가 오염되지 않도록 `pre-push` 출력은 이 단계 서브에이전트에 미리 넘기지 않고 4단계 최종 보고 시점에 메인 에이전트가 합산한다.)
    * **검토 항목 표기 규칙:** 각 항목 앞에 `✅` 문제 없음, `❌` 문제 확인, `⚠️` 추가 확인 필요 중 하나를 붙인다. 판정은 아래 [검증 및 교차검토 판정 기준](#검증-및-교차검토-판정-기준)을 따른다.
      * `✅`/`❌`/`⚠️` **필요한 정본 갱신 반영** — 정본 갱신이 애초에 필요 없는 작업도 `✅`로 표시한다.
      * `✅`/`❌`/`⚠️` **필요한 내용만 정본에 반영** — 캔버스·기존 유효 정본에 근거 없는 정책 추가·변경·삭제 여부를 적는다. (실제 코드와 모순되지 않는 구현 세부 사항 과잉 수록은 비차단 정리 권고 대상으로 구분한다.)
@@ -468,6 +468,7 @@ git rev-parse --git-path canvas-trace/reviews
   "base_ref": "main",
   "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pr_text_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "verdict": "pass",
   "evidence": {
     "필요한 정본 갱신 반영": "정본에 반영한 기준과 확인 근거",
@@ -477,27 +478,33 @@ git rev-parse --git-path canvas-trace/reviews
 }
 ```
 
-* **필수 필드:** `repository`, `pr_number`, `base_ref`, `head_sha`, `base_sha`, `verdict`, `evidence`를 포함한다.
+* **필수 필드:** `repository`, `pr_number`, `base_ref`, `head_sha`, `base_sha`, `pr_text_sha256`, `verdict`, `evidence`를 포함한다.
+* **원문 해시(`pr_text_sha256`):** 검토 시작 시 `record_review.py --fetch-pr`로 확보한 64자리 소문자 SHA-256 해시를 그대로 적는다. 누락되거나 형식이 어긋나면 인증 전에 거부된다.
 * **근거 항목:** `evidence` 안의 세 항목(`필요한 정본 갱신 반영`, `필요한 내용만 정본에 반영`, `코드·캔버스·정본 일치`)을 모두 채운다.
 * **판정값(`verdict`):** `pass`, `fail`, `inconclusive` 중 하나만 사용한다.
 
 ### GitHub 필수 검사 기록 (`record_review.py`)
 
 ```sh
+# 1) 검토 시작 시 원문·SHA·해시 확보 (pull_requests: read 권한만 요청)
+python3 canvas-trace/record_review.py --fetch-pr <OWNER/REPO> <PR번호>
+
+# 2) 검토 완료 후 Check Run 기록
 python3 canvas-trace/record_review.py --result-file pr-42-review.json
 ```
 
-* **`--result-file` 경로 해석:** 유일한 필수 인자이며 입력 형식에 따라 기준 경로가 달라진다.
-  * **파일명만 전달:** 경로 구분자가 없으면 Git 관리 영역의 `canvas-trace/reviews/`에서 찾는다.
-  * **상대·절대 경로 전달:** `./foo.json`이나 `sub/foo.json`은 호출 디렉터리 기준으로 읽으며, 절대 경로도 사용할 수 있다.
+* **`--fetch-pr` 조회 모드:** 열린 PR의 `repository`, `pr_number`, `base_ref`, `head_sha`, `base_sha`, `title`, `body`, `pr_text_sha256`을 JSON으로 출력한다. 읽기 전용 토큰(`pull_requests: read`)만 요청한다.
+* **`--result-file` 및 위치 인자 경로 해석:** 기록 모드의 결과 파일 경로는 전달 방식에 따라 기준 경로가 달라진다.
+  * **`--result-file <파일명>` (경로 구분자 없음):** Git 관리 영역의 `canvas-trace/reviews/`에서 찾는다.
+  * **`--result-file <상대·절대 경로>` 또는 위치 인자(`foo.json`, `./foo.json` 등):** 호출 디렉터리 기준으로 읽으며, 절대 경로도 사용할 수 있다.
 
 * **대상 브랜치별 Check Run 이름 분리:** `base_ref`가 `main`이면 `canvas-trace/cross-review-main`, 그 외 브랜치면 `canvas-trace/cross-review`로 기록해 다른 대상 브랜치 PR의 통과 기록이 `main` Ruleset에 재사용되지 않도록 분리한다.
 
-* **기록 직전 검증 및 상태 매핑:** 스크립트는 기록 직전에 PR의 현재 `base_ref`, `head_sha`, `base_sha`를 다시 조회한다.
-  * **기준 불일치 시:** 세 값 중 하나라도 검토 당시와 다르면 성공을 기록하지 않고 변경된 기준으로 재검토를 안내하며, 해당 검토에 이전 `success` 기록이 있을 때만 `action_required`로 갱신한다.
+* **기록 직전 검증 및 상태 매핑:** 스크립트는 기록 직전에 PR의 현재 `base_ref`, `head_sha`, `base_sha`, `pr_text_sha256`을 다시 조회한다.
+  * **기준 불일치 시:** 네 값 중 하나라도 검토 당시와 다르면 성공을 기록하지 않고 변경된 기준으로 재검토를 안내한다. 기존 Check Run이 없거나 `success`가 아니면 기록을 변경하지 않고 거부하며, 기존 `success`가 이미 현재 PR의 `base_sha`·`pr_text_sha256`과 일치하면 해당 성공 기록은 보존하고 오래된 요청만 거부한다. 기존 `success`가 현재 기준과 다르거나 해시 없는 구버전 요약일 때만 `action_required`로 갱신한다.
   * **기준 일치 시 매핑:** `verdict`에 따라 `pass` → `success`, `fail` → `failure`, `inconclusive` → `action_required`로 기록한다.
 
-* **기록 실패 복구:** 네트워크·API 오류로 기록에 실패하면 현재 판정과 실패 사실을 함께 보고한다. 대상 브랜치와 두 SHA가 그대로라면 같은 결과 파일로 명령을 재실행하며, 기존 Check Run은 식별자로 조회해 재사용하거나 갱신한다.
+* **기록 실패 복구:** 네트워크·API 오류로 기록에 실패하면 현재 판정과 실패 사실을 함께 보고한다. 대상 브랜치, 두 SHA, PR 제목·본문(`pr_text_sha256`)이 모두 그대로일 때만 같은 결과 파일로 명령을 재실행하며, 기존 Check Run은 식별자로 조회해 재사용하거나 갱신한다.
 
 ### PR 변경 및 대상 브랜치 선행 변경 시 재검토
 
@@ -505,5 +512,5 @@ python3 canvas-trace/record_review.py --result-file pr-42-review.json
 
 * **부분 재검토:** 직전 통과 기록과 당시 두 SHA를 확인할 수 있고, 최신화 전후 PR 자체의 변경 내용이 같으며, 대상 브랜치 신규 변경의 영향 범위를 판단할 수 있을 때 영향받는 항목만 재검토한다.
 * **전체 재검토:** 충돌 해결로 PR 내용이 바뀌었거나 이전 근거·영향 범위를 판단하기 어려울 때 `evidence` 세 항목을 모두 다시 검토한다.
-* **재검토 후 재기록:** 수행한 재검토를 통과하면 갱신된 새 `head_sha`와 새 `base_sha`를 담은 결과 파일로 `record_review.py`를 다시 실행한다.
-* **동일 `main` 대상 PR 교체·재지정 시 운영 규칙:** GitHub Check Run은 커밋 SHA에 연결되므로, `main` 대상 PR을 닫고 같은 `head_sha`로 새 `main` 대상 PR을 열거나 `main → 다른 대상 → main`으로 대상 브랜치를 다시 지정하면 기존 성공 기록이 그대로 유지될 수 있다. 이 경우 새 커밋을 생성한 뒤 다시 검토하고 기록한다.
+* **재검토 후 재기록:** 수행한 재검토를 통과하면 갱신된 기준(`base_ref`, `head_sha`, `base_sha`, `pr_text_sha256`)을 담은 결과 파일로 `record_review.py`를 다시 실행한다. PR 제목·본문만 변경되어 두 SHA가 그대로인 경우에도 새 `pr_text_sha256`으로 재기록한다.
+* **기록 후 편집 및 동일 `main` 대상 PR 교체·재지정 시 운영 규칙:** GitHub Check Run은 커밋 SHA에 연결되므로, Check Run이 기록된 뒤에 PR 제목·본문만 수정되면 스크립트가 자동으로 감지하지 못한다(최종 병합 직전 사람이 원문 변경 여부를 확인한다). 또한 `main` 대상 PR을 닫고 같은 `head_sha`로 새 `main` 대상 PR을 열거나 `main → 다른 대상 → main`으로 대상 브랜치를 다시 지정하면 기존 성공 기록이 그대로 유지될 수 있으므로, 이 경우 새 커밋을 생성한 뒤 다시 검토하고 기록한다.
