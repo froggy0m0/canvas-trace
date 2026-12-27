@@ -30,6 +30,11 @@ class UpdateCanvasTraceTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(["git", *args], check=True, capture_output=True, text=True)
 
+    def commit_target(self, message="snapshot"):
+        self.git("-C", str(self.target), "add", "-A")
+        self.git("-C", str(self.target), "-c", "user.name=Test", "-c",
+                 "user.email=test@example.invalid", "commit", "-m", message)
+
     def run_update(self, *args, target=None, success=True, source=True):
         command = [sys.executable, "-B", str(SCRIPT), str(target or self.target)]
         if source:
@@ -79,6 +84,7 @@ class UpdateCanvasTraceTests(unittest.TestCase):
         self.run_update()
         workflow = self.root / "WORKFLOW.md"
         workflow.write_bytes(b"old version")
+        self.commit_target("old workflow")
         before = self.snapshot()
         self.assertIn("UPDATE canvas-trace/WORKFLOW.md", self.run_update("--dry-run"))
         self.assertEqual(self.snapshot(), before)
@@ -95,9 +101,36 @@ class UpdateCanvasTraceTests(unittest.TestCase):
                 else:
                     hook.write_bytes(hook.read_bytes().replace(b"\n", b"\r\n"))
                     self.assertTrue(hook.read_bytes().startswith(b"#!/bin/sh\r\n"))
+                self.commit_target(f"damage {damage}")
                 self.assertIn("UPDATE canvas-trace/hooks/pre-commit", self.run_update())
                 self.assertNotIn(b"\r\n", hook.read_bytes())
                 self.assertEqual(stat.S_IMODE(hook.stat().st_mode), 0o755)
+
+    def test_refuses_to_overwrite_local_git_changes(self):
+        workflow = self.root / "WORKFLOW.md"
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_bytes(b"local untracked")
+        before = self.snapshot()
+        for options in ((), ("--dry-run",)):
+            command = [sys.executable, "-B", str(SCRIPT), str(self.target),
+                       "--source", str(self.source), *options]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("canvas-trace/WORKFLOW.md", result.stderr)
+            self.assertEqual(self.snapshot(), before)
+        self.commit_target("initial")
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                workflow.write_bytes(b"local edit")
+                if staged:
+                    self.git("-C", str(self.target), "add", "canvas-trace/WORKFLOW.md")
+                before = self.snapshot()
+                command = [sys.executable, "-B", str(SCRIPT), str(self.target),
+                           "--source", str(self.source)]
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("canvas-trace/WORKFLOW.md", result.stderr)
+                self.assertEqual(self.snapshot(), before)
 
     def test_source_normalization_and_exclusions(self):
         assets = self.source / ASSETS

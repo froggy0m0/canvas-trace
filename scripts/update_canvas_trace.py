@@ -51,6 +51,30 @@ def check_path(path, directory):
         raise ValueError(f"Unsafe target path: {path}")
 
 
+def find_git_conflicts(target, env, paths):
+    if not paths:
+        return []
+    result = subprocess.run(
+        ["git", "-C", str(target), "status", "--porcelain", "-z",
+         "--untracked-files=all", "--", *paths],
+        capture_output=True, text=True, env=env,
+    )
+    if result.returncode:
+        raise ValueError(f"Failed to check Git status: {result.stderr.strip()}")
+    entries = result.stdout.split("\0")
+    conflicts = []
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        index += 1
+        if not entry:
+            continue
+        conflicts.append(entry[3:])
+        if entry[0] in ("R", "C") and index < len(entries):
+            index += 1
+    return conflicts
+
+
 def update(target, source, dry_run):
     target = target.resolve()
     env = os.environ.copy()
@@ -73,6 +97,7 @@ def update(target, source, dry_run):
                 check_path(parent, directory=True)
         check_path(path, directory=False)
 
+    planned = []
     for relative, content, executable in files:
         path = root / relative
         if not path.exists():
@@ -82,6 +107,17 @@ def update(target, source, dry_run):
             action = "UP_TO_DATE"
         else:
             action = "UPDATE"
+        planned.append((relative, content, executable, action))
+
+    changing = [f"canvas-trace/{relative.as_posix()}"
+                for relative, _, _, action in planned if action != "UP_TO_DATE"]
+    conflicts = find_git_conflicts(target, env, changing)
+    if conflicts:
+        joined = ", ".join(conflicts)
+        raise ValueError(f"Refusing to overwrite local Git changes: {joined}")
+
+    for relative, content, executable, action in planned:
+        path = root / relative
         print(f"{action} canvas-trace/{relative.as_posix()}")
         if dry_run or action == "UP_TO_DATE":
             continue
