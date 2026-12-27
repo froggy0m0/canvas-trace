@@ -13,52 +13,61 @@
 
 ## 1. [공통] 여러 분야에서 공통으로 언급되는 후보 (3개)
 
-* **[공통] 한 블록 한 주제 (청킹)**
-  * **1차 원문 출처:**
-    * Google Technical Writing, [Paragraphs](https://developers.google.com/tech-writing/one/paragraphs) — "Focus each paragraph on a single topic"
-    * NN/g, [How Chunking Helps Content Processing](https://www.nngroup.com/articles/chunking/) — "Chunking Text Content"
-  * **원문 확인 규칙:** 문단 하나를 독립된 논리 단위로 만들고 한 주제에 집중한다. 주제와 직접 관계없는 문장은 삭제하거나 다른 문단으로 옮기고, 짧은 문단·소제목·목록·여백으로 관련 정보를 묶는다.
-  * **참고 예시 (전 → 후):**
-    * 전:
-      ```markdown
-      배포 전 통합 테스트를 실행한다. 장애가 발생하면 이전 버전으로 복구한다.
-      ```
-    * 후:
-      ```markdown
-      배포 전 통합 테스트를 실행한다.
+### 한 블록 한 주제 (청킹)
 
-      장애가 발생하면 이전 버전으로 복구한다.
-      ```
+* **1차 원문 출처:**
+  * Google Technical Writing, [Paragraphs](https://developers.google.com/tech-writing/one/paragraphs) — "Focus each paragraph on a single topic"
+  * NN/g, [How Chunking Helps Content Processing](https://www.nngroup.com/articles/chunking/) — "Chunking Text Content"
 
-* **[공통] 핵심 먼저 · 앞 배치**
-  * **1차 원문 출처:**
-    * Google Technical Writing, [Paragraphs](https://developers.google.com/tech-writing/one/paragraphs) — "Write a great opening sentence"
-    * NN/g, [Inverted Pyramid: Writing for Comprehension](https://www.nngroup.com/articles/inverted-pyramid/) — "How to Write in the Inverted Pyramid Style"
-    * Google Style Guide, [Sentence structure](https://developers.google.com/style/sentence-structure) — 조건·목적 선배치
-    * Google Style Guide, [Cross-references and linking](https://developers.google.com/style/cross-references) — "Write descriptive link text" → "Descriptive phrases as link text"
-  * **원문 확인 규칙:** 문단과 절에서는 첫 문장에 중심 내용을 두고 보충 근거는 중요도 순으로 뒤에 배치한다. 개별 지시 문장에서는 독자가 적용 여부를 먼저 판단할 수 있게 적용 조건과 실행 목적을 동작 앞에 둔다. 링크 문구는 목적지를 설명하는 짧은 문구로 쓰고 중요한 단어를 앞에 둔다. (단계별 절차는 실행 순서 우선)
-  * **참고 예시 (전 → 후):**
-    * 전: "캐시 응답 지연을 발견해 로그를 분석했고, 오류율도 높아 배포를 중단했다."
-    * 후: "배포를 중단했다. 캐시 응답 지연을 발견해 로그를 분석했고, 오류율도 높았다."
+* **원문 확인 규칙:** 문단 하나를 독립된 논리 단위로 만들고 한 주제에 집중한다. 주제와 직접 관계없는 문장은 삭제하거나 다른 문단으로 옮기고, 짧은 문단·소제목·목록·여백으로 관련 정보를 묶는다.
 
-* **[공통] 목록 구조화 · 병렬성**
-  * **1차 원문 출처:**
-    * Google Technical Writing, [Lists and tables](https://developers.google.com/tech-writing/one/lists-and-tables) — "Choose the correct type of list", "Keep list items parallel"
-    * Google Style Guide, [Lists](https://developers.google.com/style/lists) — "Types of lists", "Parallel syntax"
-  * **원문 확인 규칙:** 순서를 바꾸면 의미가 달라지는 항목은 번호 목록, 순서가 무관한 항목은 불릿 목록으로 쓴다. 같은 목록의 항목은 문법 형태·논리적 범주·문장부호를 맞춘다.
-  * **참고 예시 (전 → 후):**
-    * 전:
-      ```markdown
-      - 서버 중지
-      - 설정 파일을 수정한다.
-      - 마지막으로 서버 재시작
-      ```
-    * 후:
-      ```markdown
-      1. 서버를 중지한다.
-      2. 설정 파일을 수정한다.
-      3. 서버를 재시작한다.
-      ```
+* **참고 예시 (전 → 후):**
+  * 전:
+    ```markdown
+    배포 전 통합 테스트를 실행한다. 장애가 발생하면 이전 버전으로 복구한다.
+    ```
+  * 후:
+    ```markdown
+    배포 전 통합 테스트를 실행한다.
+
+    장애가 발생하면 이전 버전으로 복구한다.
+    ```
+
+### 핵심 먼저 · 앞 배치
+
+* **1차 원문 출처:**
+  * Google Technical Writing, [Paragraphs](https://developers.google.com/tech-writing/one/paragraphs) — "Write a great opening sentence"
+  * NN/g, [Inverted Pyramid: Writing for Comprehension](https://www.nngroup.com/articles/inverted-pyramid/) — "How to Write in the Inverted Pyramid Style"
+  * Google Style Guide, [Sentence structure](https://developers.google.com/style/sentence-structure) — 조건·목적 선배치
+  * Google Style Guide, [Cross-references and linking](https://developers.google.com/style/cross-references) — "Write descriptive link text" → "Descriptive phrases as link text"
+
+* **원문 확인 규칙:** 문단과 절에서는 첫 문장에 중심 내용을 두고 보충 근거는 중요도 순으로 뒤에 배치한다. 개별 지시 문장에서는 독자가 적용 여부를 먼저 판단할 수 있게 적용 조건과 실행 목적을 동작 앞에 둔다. 링크 문구는 목적지를 설명하는 짧은 문구로 쓰고 중요한 단어를 앞에 둔다. (단계별 절차는 실행 순서 우선)
+
+* **참고 예시 (전 → 후):**
+  * 전: "캐시 응답 지연을 발견해 로그를 분석했고, 오류율도 높아 배포를 중단했다."
+  * 후: "배포를 중단했다. 캐시 응답 지연을 발견해 로그를 분석했고, 오류율도 높았다."
+
+### 목록 구조화 · 병렬성
+
+* **1차 원문 출처:**
+  * Google Technical Writing, [Lists and tables](https://developers.google.com/tech-writing/one/lists-and-tables) — "Choose the correct type of list", "Keep list items parallel"
+  * Google Style Guide, [Lists](https://developers.google.com/style/lists) — "Types of lists", "Parallel syntax"
+
+* **원문 확인 규칙:** 순서를 바꾸면 의미가 달라지는 항목은 번호 목록, 순서가 무관한 항목은 불릿 목록으로 쓴다. 같은 목록의 항목은 문법 형태·논리적 범주·문장부호를 맞춘다.
+
+* **참고 예시 (전 → 후):**
+  * 전:
+    ```markdown
+    - 서버 중지
+    - 설정 파일을 수정한다.
+    - 마지막으로 서버 재시작
+    ```
+  * 후:
+    ```markdown
+    1. 서버를 중지한다.
+    2. 설정 파일을 수정한다.
+    3. 서버를 재시작한다.
+    ```
 
 ---
 
