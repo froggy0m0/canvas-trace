@@ -23,11 +23,11 @@ disable-model-invocation: true
 
 4. **배포 자산 반영**
    - **실행:** `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>"`을 실행해 관리 대상 파일만 덮어쓴다.
-   - **보존 범위:** `canvas-trace/knowledge/**`, `AGENTS.md`, 비관리 파일은 보존되며, 삭제된 업스트림 파일도 자동 삭제하지 않는다.
+   - **보존 범위:** `canvas-trace/knowledge/**`, `AGENTS.md`, 비관리 파일은 보존되며, 원본 저장소에서 삭제된 파일도 대상 저장소에서 자동으로 삭제하지 않는다.
    - **완료 조건:** 명령이 성공하면 다음 단계로 진행한다.
 
 5. **결과 확인 및 보고**
    - **상태 확인:** 대상 저장소에서 `git status --short -- canvas-trace/`와 `git diff --stat -- canvas-trace/`를 확인한다.
-   - **보고 항목:** 변경 항목(`ADD`/`UPDATE`), 보존 항목, 수동 확인 사항(`AGENTS.md` 포인터, `git config --show-origin --show-scope --get core.hooksPath`, GitHub 설정)을 보고하면 완료한다.
+   - **보고 항목:** 변경 항목(`ADD`/`UPDATE`), 보존 항목, 수동 확인 사항(`AGENTS.md`에서 `canvas-trace/WORKFLOW.md`로 연결되는 안내, `git config --show-origin --show-scope --get core.hooksPath`, GitHub 설정)을 보고하면 완료한다.
    - **커밋·푸시 원칙:** 대상 저장소의 커밋·푸시는 사용자 요청 시에만 진행한다.
    - **검증 생략:** 도구 파일 단독 변경은 로컬 훅의 캔버스·정본·내용 검증을 자동 생략한다.

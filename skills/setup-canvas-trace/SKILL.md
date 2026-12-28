@@ -15,14 +15,14 @@ disable-model-invocation: true
    - **미리보기와 중단 조건:** `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>" --dry-run`을 실행한다. `UPDATE`가 하나라도 나오면 즉시 멈추고 해당 경로를 보고한다. 기존 관리 파일을 덮어쓰려면 사용자가 `/update-canvas-trace`를 호출하도록 안내한다.
    - **파일 배치:** 미리보기가 성공하고 `ADD`와 `UP_TO_DATE`만 나오면 `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>"`을 실행한다. 이 명령으로 훅과 실행 권한(`+x`), `push_work.py`, `open_pr.py`, `record_review.py`, `WORKFLOW.md`를 포함한 모든 관리 파일을 배치한다.
 4. 대상 저장소 루트에서 `python3 canvas-trace/push_work.py --help`가 실행되는지 확인한다. GitHub CLI(`gh`) 로그인 상태를 확인하고, 준비되지 않았다면 PR 생성에 필요한 조치를 보고한다.
-5. OKF 초기 인덱스와 `AGENTS.md` 라우팅 포인터를 준비한다.
-   - **OKF 초기 인덱스 준비 (`canvas-trace/knowledge/index.md`):** `canvas-trace/knowledge/index.md`가 없을 때만 아래 「OKF 초기 인덱스 템플릿」으로 최소 `index.md`를 생성한다. 기존 `index.md`나 `knowledge/` 파일이 이미 있으면 덮어쓰지 않고 그대로 보존한다. (예시 정본을 실제 정책처럼 배포하거나 빈 디렉터리를 억지로 커밋하지 않는다.)
+5. 작업 캔버스와 정본을 안내하는 OKF 지식 인덱스, 그리고 실행 지침으로 연결되는 `AGENTS.md` 안내를 준비한다.
+   - **OKF 지식 인덱스 준비 (`canvas-trace/knowledge/index.md`):** `canvas-trace/knowledge/index.md`가 없을 때만 아래 「OKF 지식 인덱스 템플릿」으로 최소 `index.md`를 생성한다. 기존 `index.md`나 `knowledge/` 파일이 이미 있으면 덮어쓰지 않고 그대로 보존한다. (예시 정본을 실제 정책처럼 배포하거나 빈 디렉터리를 억지로 커밋하지 않는다.)
    - **`AGENTS.md` 포인터 반영:** 아래 「AGENTS.md 워크플로 포인터 반영」 절차에 따라 대상 저장소 `AGENTS.md`에 짧은 라우팅 포인터를 반영한다. 상세 절차는 `canvas-trace/WORKFLOW.md` 한 곳에서 관리한다.
 6. 신규 설치 파일을 커밋한다. 원격 저장소가 연결되어 있으면 푸시하고, 설치 PR로 분리하는 경우 PR 제출까지 완료한다. `core.hooksPath` 연결 여부·시점·완료 상태 구분은 가이드 2단계를 따른다. 같은 훅이 이미 연결되어 있으면 기존 설정을 사용한다.
 7. **로컬 임시 검증 수행:** 이번 실행을 위해 만든 임시 작업 저장소와 로컬 베어 저장소에서 가이드의 로컬 검증을 수행한다.
    - **정리:** 검증 결과와 관계없이 생성한 두 저장소를 정리하고, 로컬 연결 상태와 시험 결과를 정리한다.
    - **임시 저장소에서 검증하는 범위:** 로컬 훅(`pre-commit` 코드 단독 커밋 차단 및 유효 캔버스 포함 커밋 통과, `post-commit`·`post-merge` 정본 갱신 결과 기록, `pre-push` 검증 통과)과 로컬 베어 저장소로의 실제 푸시 성공까지만 확인한다.
-   - **실제 GitHub 연결 후 검증하는 범위:** `canvas-trace/cross-review-main` Check Run 기록, `main` Ruleset의 웹·CLI 병합 차단·허용, 선행 병합 후 Strict 재검증, 직접·강제 푸시 차단은 임시 저장소에서 확인하지 않는다. 이 항목들은 실제 GitHub 저장소를 연결한 뒤 아래 8단계에서 검증한다.
+   - **실제 GitHub 연결 후 검증하는 범위:** `canvas-trace/cross-review-main` Check Run 기록, `main` Ruleset의 웹·CLI 병합 차단·허용, 선행 PR이 병합되면 최신 `main`을 반영하도록 요구하고 이를 반영한 새 커밋의 필수 검사가 모두 통과한 뒤에만 병합을 허용하는지, 직접·강제 푸시 차단은 임시 저장소에서 확인하지 않는다. 이 항목들은 실제 GitHub 저장소를 연결한 뒤 아래 8단계에서 검증한다.
 
 8. **후속 GitHub 연결 및 최종 완료 보고**
    - **진행 조건:** 적용할 실제 GitHub 저장소가 정해진 뒤 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「GitHub 병합 검사 연결」 절차를 따르고, 마지막으로 가이드 4단계 형식에 맞춰 최종 완료 보고를 작성한다.
@@ -31,7 +31,7 @@ disable-model-invocation: true
    - **미지원·미준비 환경 처리:** 원격 부재, App·인증 파일 미준비, 권한 부족, 요금제 미지원 등으로 진행할 수 없는 단계와 후속 의존 단계는 설치를 중단하지 않고 건너뛴다. 상세 선행조건과 보고 기준은 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)의 「적용 범위와 미지원 환경 처리」를 따른다.
    - **보고 구분:** 최종 완료 보고에서는 임시 저장소의 로컬 검증 결과(모의 AI 응답 사용 여부 및 정본 갱신 `agy`·`pre-push` 검증 CLI의 실제 호출 확인 여부 포함)와 실제 GitHub 연결 결과(완료·부분 적용·미실시)를 구분해 적는다. 로컬 훅·푸시 검증만 통과한 상태를 원격 Check Run이나 병합 차단까지 검증된 것처럼 보고하지 않는다.
 
-## OKF 초기 인덱스 템플릿 (`canvas-trace/knowledge/index.md`)
+## OKF 지식 인덱스 템플릿 (`canvas-trace/knowledge/index.md`)
 
 대상 저장소에 `canvas-trace/knowledge/index.md`가 없을 때만 아래 내용으로 생성한다.
 
