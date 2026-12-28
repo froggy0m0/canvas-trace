@@ -2,7 +2,9 @@
 
 Git 훅과 PR 교차검토·GitHub Ruleset을 묶어, 에이전트가 작업 캔버스·정본 문서를 유지하며 개발하도록 돕는 워크플로 스켈레톤입니다.
 
-## 시작하기 (최초 1회)
+## 시작하기
+
+저장소를 내려받고 스킬을 등록하는 절차는 한 번만 수행합니다.
 
 1. 원하는 작업 위치에서 이 저장소를 내려받습니다. 복제 폴더 이름을 지정하려면 명령 끝에 원하는 이름을 추가합니다.
 
@@ -27,7 +29,9 @@ Git 훅과 PR 교차검토·GitHub Ruleset을 묶어, 에이전트가 작업 캔
    ln -sfn "$repo_root/skills/triage-canvas-trace" ~/.agents/skills/triage-canvas-trace
    ```
 
-## 대상 프로젝트에 적용하기 (프로젝트당 1회)
+## 대상 프로젝트에 적용하기
+
+이 설치 절차는 대상 프로젝트마다 한 번 수행합니다.
 
 적용할 Git 저장소 폴더에서 에이전트(`agy`, Codex 등)를 열고 아래처럼 실행합니다.
 
@@ -35,7 +39,7 @@ Git 훅과 PR 교차검토·GitHub Ruleset을 묶어, 에이전트가 작업 캔
 /setup-canvas-trace 현재 저장소에 적용해줘.
 ```
 
-에이전트가 사전 점검, 파일 배치, `AGENTS.md` 라우팅 포인터 추가, 훅 연결, 임시 저장소 격리 검증까지 진행하며, 이후 GitHub App·`main` Ruleset 연결 순서를 안내합니다.
+에이전트가 사전 점검, 파일 배치, `AGENTS.md`에 작업 절차 문서로 연결되는 안내 추가, 훅 연결, 임시 저장소 격리 검증까지 진행하며, 이후 GitHub App·`main` Ruleset 연결 순서를 안내합니다.
 
 ## 기존 프로젝트 업데이트하기
 
@@ -52,9 +56,9 @@ Git 훅과 PR 교차검토·GitHub Ruleset을 묶어, 에이전트가 작업 캔
 - 설치 및 GitHub 병합 검사 상세 가이드: [skills/setup-canvas-trace/assets/canvas-trace/hook-setup.md](skills/setup-canvas-trace/assets/canvas-trace/hook-setup.md)
 - 일상 개발·PR 교차검토 실행 지침: [skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md)
 - 설계 결정 기록: [workflow-decisions.md](workflow-decisions.md)
-- 문제 진단·보완 스킬(개발자용): [skills/triage-canvas-trace/SKILL.md](skills/triage-canvas-trace/SKILL.md)
+- canvas-trace 저장소 유지보수용 문제 진단·보완 스킬: [skills/triage-canvas-trace/SKILL.md](skills/triage-canvas-trace/SKILL.md)
 
-## 자체 테스트 실행 (개발자용)
+## canvas-trace 저장소 테스트 실행
 
 ```sh
 python3 -B -m unittest discover -s tests -v
