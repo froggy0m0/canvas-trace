@@ -152,7 +152,7 @@ python3 canvas-trace/hooks/post_commit.py --retry <커밋-SHA>
 
 정본은 다음 작업에서도 지켜야 할 **현재 유효한 정책·도메인 기준·명세**만 남긴다.
 
-* **코드 해석 경계:** 코드는 캔버스 결정이 실제 반영됐는지 확인하는 참고 자료로만 읽는다. 코드↔캔버스 불일치가 있어도 정본에는 캔버스에 승인된 명세를 반영하고, 코드 불일치·코드 단독 정책 차단은 `pre-push`와 PR 교차검토에 위임한다. (코드에만 있는 새 정책을 임의로 정본에 승격하지 않는다.)
+* **코드 해석 경계:** 코드↔캔버스 불일치가 있어도 정본에는 캔버스에 승인된 명세를 반영하고, 코드에만 있는 새 정책을 임의로 정본에 승격하지 않는다. 코드는 캔버스 결정이 실제 반영됐는지 확인하는 참고 자료로만 읽는다. 코드 불일치·코드 단독 정책 차단은 `pre-push`와 PR 교차검토에 위임한다.
 * **근거 유지:** 이번 작업에서 추가하거나 의미를 변경한 정본 명세에는 해당 결정을 뒷받침하는 캔버스 `REASONS` 링크를 유지한다. 표기 형식은 아래 공통 가독성·문체 가이드의 근거 연결 기준을 따른다.
 
 아래 서술 기준은 기존 승인 정책에 따라 정본 기록 대상으로 확정된 명세(캔버스에 승인된 명세 및 유지 대상인 기존 정본)에만 적용한다.
@@ -300,7 +300,7 @@ git config --local canvasTrace.prePushReviewer gemini
 3. **결과 저장 및 상태 기록:** 검토 결과를 JSON 파일로 저장한 뒤 `record_review.py`로 GitHub Check Run을 기록한다. `base_ref`가 `main`인 PR에는 `canvas-trace/cross-review-main`을, 그 외 대상 브랜치 PR에는 `canvas-trace/cross-review`를 기록한다.
    * **완료 기준:** 대상 브랜치에 맞는 Check Run(`canvas-trace/cross-review-main` 또는 `canvas-trace/cross-review`) 기록 결과와 상태(성공·실패·재검토 필요)가 확인된다.
 
-4. **검토 이력 공유 및 후속 분기:** Check Run 기록과 댓글 공유는 별도 역할이며, 최종 승인, Draft 상태 해제, squash 병합은 사람이 수행한다.
+4. **검토 이력 공유 및 후속 분기:** 최종 승인, Draft 상태 해제, squash 병합은 사람이 수행한다. Check Run 기록과 댓글 공유는 별도 역할이다.
    * **공유 채널:** PR 댓글 작성이 승인된 경우 첫 검토와 재검토 모두 완료한 회차마다 새 PR 댓글 1건을 작성하고 이전 댓글은 보존한다. 사전 승인이 없으면 별도 확인 없이 즉시 채팅으로 보고한다.
    * **참고 조언 합산:** 사소한 표현 보강, 비차단 정리 권고·엣지케이스 제안, 또는 `push_work.py` 실행 중 `PASS` 아래 출력된 `pre-push` 참고 조언이 있으면 최종 검토 보고 하단에 `참고 조언` 섹션으로 빠짐없이 덧붙인다.
    * **웹 squash 병합용 인덱스 요약:** 사람이 웹 squash 병합 화면의 커밋 본문에 그대로 붙여 넣어, 이후 에이전트가 `git log`에서 변경 이력을 빠르게 훑을 수 있게 한다.
@@ -522,7 +522,7 @@ python3 canvas-trace/record_review.py --result-file pr-42-review.json
   * **`--result-file <파일명>` (경로 구분자 없음):** Git 관리 영역의 `canvas-trace/reviews/`에서 찾는다.
   * **`--result-file <상대·절대 경로>` 또는 위치 인자(`foo.json`, `./foo.json` 등):** 호출 디렉터리 기준으로 읽으며, 절대 경로도 사용할 수 있다.
 
-* **대상 브랜치별 Check Run 이름 분리:** `base_ref`가 `main`이면 `canvas-trace/cross-review-main`, 그 외 브랜치면 `canvas-trace/cross-review`로 기록해 다른 대상 브랜치 PR의 통과 기록이 `main` Ruleset에 재사용되지 않도록 분리한다.
+* **대상 브랜치별 Check Run 이름 분리:** 다른 대상 브랜치 PR의 통과 기록이 `main` Ruleset에 재사용되지 않도록 Check Run 이름을 분리한다. `base_ref`가 `main`이면 `canvas-trace/cross-review-main`, 그 외 브랜치면 `canvas-trace/cross-review`로 기록한다.
 
 * **기록 직전 검증 및 상태 매핑:** 스크립트는 기록 직전에 PR의 현재 `base_ref`, `head_sha`, `base_sha`, `pr_text_sha256`을 다시 조회한다.
   * **기준 불일치 시:** 네 값 중 하나라도 검토 당시와 다르면 성공을 기록하지 않고 변경된 기준으로 재검토를 안내한다. 기존 Check Run 상태별 처리는 아래와 같다.

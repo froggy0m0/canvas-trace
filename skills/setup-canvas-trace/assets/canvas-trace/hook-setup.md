@@ -32,13 +32,13 @@
 
 Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 훅 실행 환경의 의존성이다. 아래 항목이 모두 준비되어 있는지 확인한다.
 
+누락되거나 실행할 수 없는 항목이 있으면 설치를 즉시 멈추고 아래 표의 조치와 함께 사용자에게 알린다.
+
 | 구성 요소 | 확인 내용 | 누락·미로그인 시 조치 |
 |---|---|---|
 | Python 3 + PyYAML | 훅이 실행할 `python3` 환경에서 `import yaml` 정상 동작 여부 | 해당 `python3`에 `python3 -m pip install PyYAML`로 설치 |
 | 정본 갱신 CLI (`post-commit`·`post-merge`) | Gemini CLI(`agy`) 설치·로그인 및 실행 가능 여부 | 미로그인 시 `agy login` |
 | `pre-push` 검증 CLI | 선택한 검증 CLI(기본 `codex`, `canvasTrace.prePushReviewer=gemini` 전환 저장소는 `agy`) 설치·로그인 및 실행 가능 여부 | 선택한 CLI에 따라 미로그인 시 `codex login`(기본) 또는 `agy login`(`gemini` 선택 시) |
-
-누락되거나 실행할 수 없는 항목이 있으면 설치를 즉시 멈추고 위 조치와 함께 사용자에게 알린다.
 
 ### 1단계 완료 기준
 
@@ -221,8 +221,6 @@ Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 �
 
 ### 4. 저장소 병합 설정 및 `main` 브랜치 Ruleset 연결
 
-> 개인 GitHub Free 요금제에서는 공개(Public) 저장소에만 Ruleset을 적용할 수 있으며, 비공개(Private) 저장소에 적용하려면 GitHub Pro 등 지원 요금제가 필요하다.
-
 #### ① 저장소 병합 방식·기본 커밋 메시지 설정 (독립 적용 가능)
 
 * App 설치나 Ruleset 요금제와 무관하게 저장소 설정 변경 권한이 있으면 아래 명령을 적용한다. `<OWNER>/<REPO>`를 대상 저장소에 맞게 바꿔 실행하고, 응답 JSON으로 다섯 값이 기대대로 반영되었는지 확인한다. 원격 저장소 설정 변경 권한이 부족해 실패하면 원격 설정 미실시와 사유를 보고한다.
@@ -232,6 +230,8 @@ Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 �
   ```
 
 #### ② `main` 브랜치 Ruleset 연결 (App·요금제 지원 시)
+
+> 개인 GitHub Free 요금제에서는 공개(Public) 저장소에만 Ruleset을 적용할 수 있으며, 비공개(Private) 저장소에 적용하려면 GitHub Pro 등 지원 요금제가 필요하다.
 
 * **미지원·권한 부족 판정**
   * **판정 근거:** Ruleset API가 HTTP 403 등을 반환하면 상태 코드만으로 요금제 미지원이라고 단정하지 말고, 응답 메시지와 저장소 공개 여부·관리 권한을 근거로 요금제 미지원과 권한 부족을 구분한다. 원인을 특정할 수 없으면 ‘미확인’으로 보고한다.
