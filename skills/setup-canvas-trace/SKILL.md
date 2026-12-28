@@ -11,10 +11,14 @@ disable-model-invocation: true
 1. 단일 원본인 [설치 및 검증 가이드](assets/canvas-trace/hook-setup.md)를 읽는다. 이 스킬의 `assets/canvas-trace/`가 개발 원본이자 대상 저장소에 복사하는 설치 파일이다.
 2. 가이드의 사전 점검에 따라 실행 환경과 기존 훅을 확인한다. `git config --show-origin --show-scope --get core.hooksPath`로 유효 설정을 확인하고, 설정이 없으면 기본 훅 디렉터리를 점검한다. 충돌이 있으면 겹치는 경로와 파일을 보고하고 연결 방식이 정해질 때까지 멈춘다.
 3. 관리 파일을 한 번에 배치한다.
-   - **경로 확인:** 이 `SKILL.md`의 실제 경로(`realpath`)를 구하고, 파일이 있는 디렉터리에서 상위 2단계인 원본 저장소를 `<repo_root>`로 정한다. `<repo_root>/scripts/update_canvas_trace.py`가 존재하는지 확인한다. 대상 저장소의 Git 작업트리 루트를 `<target_dir>`로 정한다.
+   - **원본 저장소 경로:** 이 `SKILL.md`의 실제 경로(`realpath`)를 구하고, 파일이 있는 디렉터리에서 상위 2단계인 원본 저장소를 `<repo_root>`로 정한다.
+   - **실행 스크립트 전제:** `<repo_root>/scripts/update_canvas_trace.py`가 존재하는지 확인한다.
+   - **대상 저장소 경로:** 대상 저장소의 Git 작업트리 루트를 `<target_dir>`로 정한다.
    - **미리보기와 중단 조건:** `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>" --dry-run`을 실행한다. `UPDATE`가 하나라도 나오면 즉시 멈추고 해당 경로를 보고한다. 기존 관리 파일을 덮어쓰려면 사용자가 `/update-canvas-trace`를 호출하도록 안내한다.
    - **파일 배치:** 미리보기가 성공하고 `ADD`와 `UP_TO_DATE`만 나오면 `python3 "<repo_root>/scripts/update_canvas_trace.py" "<target_dir>"`을 실행한다. 이 명령으로 훅과 실행 권한(`+x`), `push_work.py`, `open_pr.py`, `record_review.py`, `WORKFLOW.md`를 포함한 모든 관리 파일을 배치한다.
-4. 대상 저장소 루트에서 `python3 canvas-trace/push_work.py --help`가 실행되는지 확인한다. GitHub CLI(`gh`) 로그인 상태를 확인하고, 준비되지 않았다면 PR 생성에 필요한 조치를 보고한다.
+4. **실행 및 인증 확인**
+   - **로컬 실행 확인:** 대상 저장소 루트에서 `python3 canvas-trace/push_work.py --help`가 실행되는지 확인한다.
+   - **GitHub CLI 인증 확인:** GitHub CLI(`gh`) 로그인 상태를 확인하고, 준비되지 않았다면 PR 생성에 필요한 조치를 보고한다.
 5. 작업 캔버스와 정본을 안내하는 OKF 지식 인덱스, 그리고 실행 지침으로 연결되는 `AGENTS.md` 안내를 준비한다.
    - **OKF 지식 인덱스 준비 (`canvas-trace/knowledge/index.md`):** `canvas-trace/knowledge/index.md`가 없을 때만 아래 「OKF 지식 인덱스 템플릿」으로 최소 `index.md`를 생성한다. 기존 `index.md`나 `knowledge/` 파일이 이미 있으면 덮어쓰지 않고 그대로 보존한다. (예시 정본을 실제 정책처럼 배포하거나 빈 디렉터리를 억지로 커밋하지 않는다.)
    - **`AGENTS.md` 포인터 반영:** 아래 「AGENTS.md 워크플로 포인터 반영」 절차에 따라 대상 저장소 `AGENTS.md`에 짧은 라우팅 포인터를 반영한다. 상세 절차는 `canvas-trace/WORKFLOW.md` 한 곳에서 관리한다.
