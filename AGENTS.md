@@ -21,8 +21,8 @@
 
 이 저장소의 PR 초안을 작성·수정하거나 게시 전에 검증할 때는 [WORKFLOW.md](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md)의 아래 절을 따른다. 적용 범위는 이 저장소 PR의 문안 작성과 실제 변경 근거 대조로 한정한다.
 
-- **작성 기준:** 「공통 가독성·문체 가이드」, 「PR 작성 기준」, 「PR 본문 템플릿」
-- **검증 기준:** 「PR 교차검토와 병합」의 실행 절차(제목·본문 원문 전체 대조)와 「검증 및 교차검토 판정 기준」의 PR 교차검토 전용 차단 항목
+- **작성 기준:** [공통 가독성·문체 가이드](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#공통-가독성문체-가이드), [PR 작성 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-작성-기준), [PR 본문 템플릿](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-본문-템플릿)
+- **검증 기준:** [PR 교차검토와 병합](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-교차검토와-병합)의 실행 절차(제목·본문 원문 전체 대조)와 [검증 및 교차검토 판정 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#검증-및-교차검토-판정-기준)의 PR 교차검토 전용 차단 항목
 
 - **우선순위**
   - **제목 타입:** 커밋·PR·`squash` 제목 타입은 위 「커밋·PR 타입 기준」을 따른다.
