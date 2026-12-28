@@ -4,7 +4,7 @@ description: 대상 프로젝트에 canvas-trace Git 훅과 푸시·PR·교차�
 disable-model-invocation: true
 ---
 
-# 공통 Git 훅 초기 설정
+# canvas-trace 설치 및 검증
 
 대상 저장소는 사용자가 지정한 저장소다. 경로를 따로 지정하지 않으면 현재 작업 디렉터리의 Git 저장소를 사용한다. Git 루트를 찾을 수 없으면 대상 경로를 확인한다.
 
