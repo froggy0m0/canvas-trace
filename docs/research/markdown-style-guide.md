@@ -44,7 +44,11 @@
   * Google Style Guide, [Sentence structure](https://developers.google.com/style/sentence-structure) — 조건·목적 선배치
   * Google Style Guide, [Cross-references and linking](https://developers.google.com/style/cross-references) — "Write descriptive link text" → "Descriptive phrases as link text"
 
-* **원문 확인 규칙:** 문단과 절에서는 첫 문장에 중심 내용을 두고 보충 근거는 중요도 순으로 뒤에 배치한다. 개별 지시 문장에서는 독자가 적용 여부를 먼저 판단할 수 있게 적용 조건과 실행 목적을 동작 앞에 둔다. 링크 문구는 목적지를 설명하는 짧은 문구로 쓰고 중요한 단어를 앞에 둔다. 단계별 절차를 배치할 때는 실제 실행 순서를 다른 배치 기준보다 우선한다.
+* **원문 확인 규칙:**
+  * **문단과 절:** 첫 문장에 중심 내용을 두고 보충 근거는 중요도 순으로 뒤에 배치한다.
+  * **지시문:** 독자가 적용 여부를 먼저 판단할 수 있게 적용 조건과 실행 목적을 동작 앞에 둔다.
+  * **링크:** 링크 문구는 목적지를 설명하는 짧은 문구로 쓰고 중요한 단어를 앞에 둔다.
+  * **절차:** 단계별 절차를 배치할 때는 실제 실행 순서를 다른 배치 기준보다 우선한다.
 
 * **참고 예시 (전 → 후):**
   * 전: "캐시 응답 지연을 발견해 로그를 분석했고, 오류율도 높아 배포를 중단했다."
@@ -85,7 +89,11 @@
   * Google Style Guide, [Lists](https://developers.google.com/style/lists) — "Introductory sentences for lists", "Description lists that use run-in headings"
   * Google Style Guide, [Tables](https://developers.google.com/style/tables) — "Introductory sentences for tables"
 
-* **원문 확인 규칙:** 여러 용어·개념을 설명할 때 항목 앞에 라벨을 두는 설명 목록을 사용할 수 있으며, 라벨 뒤 구분자는 콜론이나 마침표로 통일한다. 목록에는 보통 완전한 도입 문장을 붙이되 바로 앞 제목만으로 맥락이 충분하면 생략할 수 있다. 표에는 목적을 설명하는 완전한 도입 문장을 붙인다.
+* **원문 확인 규칙:**
+  * **라벨 서식:** 여러 용어·개념을 설명할 때 항목 앞에 라벨을 두는 설명 목록을 사용할 수 있으며, 라벨 뒤 구분자는 콜론이나 마침표로 통일한다.
+  * **도입 문장:**
+    * **목록:** 보통 완전한 도입 문장을 붙이되 바로 앞 제목만으로 맥락이 충분하면 생략할 수 있다.
+    * **표:** 목적을 설명하는 완전한 도입 문장을 붙인다.
 * **자체 적용:** 한 항목에 조건·형식·예외가 여럿 붙으면 상위 불릿에 한 줄 도입을 두고 하위 목록을 `**라벨:** 설명` 형태로 분리한다. (하위 목록 강제나 고정 라벨 명명법은 원문 규정이 아니다.)
 
 * **참고 예시 (전 → 후):**
@@ -132,7 +140,9 @@
   * Google Style Guide, [Headings and titles](https://developers.google.com/style/headings) — "Heading and title text", "Hierarchy and structure"
   * Plain Language Guidelines (GSA 아카이브), [Add useful headings](https://raw.githubusercontent.com/GSA/plainlanguage.gov/main/_pages/guidelines/organize/add-useful-headings.md) — "Types of headings", "Add page-level structure", "Be concise and descriptive"
 
-* **원문 확인 규칙:** 제목만으로 내용을 예측할 수 있게 구체적으로 쓴다. 독자가 실제로 묻는 질문을 알면 질문형 제목이 유용하다. 제목은 논리적 계층으로 구성하고 단계를 건너뛰지 않으며, 글자 크기를 바꾸려고 제목 단계를 선택하지 않는다.
+* **원문 확인 규칙:**
+  * **제목 문구:** 제목만으로 내용을 예측할 수 있게 구체적으로 쓴다. 독자가 실제로 묻는 질문을 알면 질문형 제목이 유용하다.
+  * **제목 계층:** 제목은 논리적 계층으로 구성하고 단계를 건너뛰지 않으며, 글자 크기를 바꾸려고 제목 단계를 선택하지 않는다.
 
 * **참고 예시 (전 → 후):**
   * 전:
@@ -157,7 +167,10 @@
   * Google Style Guide, [Text-formatting summary](https://developers.google.com/style/text-formatting) — "Bold", "Italic"
   * Google Style Guide, [Code in text](https://developers.google.com/style/code-in-text) — 도입부, "Some specific items to put in code font"
 
-* **원문 확인 규칙:** 파일명·명령어·코드 식별자·설정값 등은 코드 서식으로 표시해 문자열 경계를 분명하게 한다. Google 원문은 볼드를 UI 요소와 문장 앞 라벨에 사용하고 강조용 볼드는 금지하며, 이탤릭은 절제하고 중요성은 가능한 한 문구 자체로 전달한다.
+* **원문 확인 규칙:**
+  * **코드 서식:** 파일명·명령어·코드 식별자·설정값 등은 코드 서식으로 표시해 문자열 경계를 분명하게 한다.
+  * **볼드:** Google 원문은 볼드를 UI 요소와 문장 앞 라벨에 사용하고 강조용 볼드는 금지한다.
+  * **이탤릭:** Google 원문은 이탤릭을 절제하고 중요성은 가능한 한 문구 자체로 전달하도록 한다.
 
 * **자체 적용:**
   * **백틱:** Google 원문의 코드 서식 기준을 바탕으로 파일명·명령어·코드 식별자·상태값·설정값과 마크다운 문법 리터럴 예시에 사용한다.
