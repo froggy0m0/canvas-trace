@@ -15,7 +15,9 @@
 | `test` | 테스트 (`tests/`) | 테스트만 단독으로 추가·수정·수리할 때 |
 | `chore` | 저장소 관리·운영 규칙 (`.gitignore`, 루트 `AGENTS.md` 등) | 배포 자산·제품 동작과 무관한 저장소 설정이나 저장소 전용 운영 규칙을 변경할 때 |
 
-* **혼합 변경 시:** 하나의 목적을 이루는 코드·지침·테스트·참고 문서 변경은 그 주된 목적의 타입을 따르며, 독립된 목적이 섞이면 커밋을 분리한다. PR 제목은 해당 PR의 주된 목적을 기준으로 정한다.
+* **혼합 변경 시**
+  * **커밋:** 하나의 목적을 이루는 코드·지침·테스트·참고 문서 변경은 그 주된 목적의 타입을 따르며, 독립된 목적이 섞이면 커밋을 분리한다.
+  * **PR 제목 타입:** 해당 PR의 주된 목적을 기준으로 정한다.
 
 ## PR 초안 작성·검증
 
@@ -24,6 +26,7 @@
 - **작성 기준:** [공통 가독성·문체 가이드](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#공통-가독성문체-가이드), [PR 작성 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-작성-기준), [PR 본문 템플릿](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-본문-템플릿)
 - **검증 기준:** [PR 교차검토와 병합](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-교차검토와-병합)의 실행 절차에 따라 PR 제목과 본문 원문 전체를 실제 변경과 대조하고, [검증 및 교차검토 판정 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#검증-및-교차검토-판정-기준)의 PR 교차검토 전용 차단 항목을 확인한다.
 
-- **우선순위**
-  - **제목 타입:** 커밋·PR·squash 제목 타입은 위 「커밋·PR 타입 기준」을 따른다.
-  - **본문·문안:** 외부 범용 PR 템플릿보다 이 저장소 기준을 우선한다.
+**우선순위**
+
+- **제목 타입:** 커밋·PR·squash 제목 타입은 위 「커밋·PR 타입 기준」을 따른다.
+- **본문·문안:** 외부 범용 PR 템플릿보다 이 저장소 기준을 우선한다.
