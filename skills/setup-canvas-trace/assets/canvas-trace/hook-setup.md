@@ -44,7 +44,8 @@ Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 �
 
 - 기존 훅 충돌이 없음을 확인한다.
 - `python3`(`yaml` 모듈 포함), 정본 갱신용 `agy`, 선택한 `pre-push` 검증 CLI(기본 `codex`)가 모두 실행 가능함을 확인한다.
-- 동일 스켈레톤의 파일·실행 권한까지 일치하면 2단계를 생략하고 3단계로 이동한다.
+
+동일 스켈레톤의 파일·실행 권한까지 일치하면 2단계를 생략하고 3단계로 이동한다.
 
 ---
 
@@ -180,7 +181,8 @@ Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 �
   - **건너뛴 항목 안내:** 완료 보고에서 기능의 역할(왜 필요한지)·건너뛴 이유·실제로 확인된 동작 범위와 대체 확인 방법을 1~2문장으로 풀어 안내한다.
   - **실제 확인 기능 한정:** 실제로 연결·확인하지 않은 기능(예: 미연결 훅, 미설치 App의 Check Run)을 동작한다고 적지 않는다.
   - **설치 PR 본문 구분:** 원격 연동을 미실시한 경우 PR 본문에서는 생략하고 채팅 보고에만 남긴다. 사용자가 명시적으로 요청해 원격 설정을 일부 변경(부분 적용)한 경우에만 적용·미적용 범위를 1줄 사실로 기록한다.
-  - **요금제 미지원 보고 예시(로컬 훅과 Check Run이 실제로 확인된 경우):** "GitHub Ruleset은 교차검토(`canvas-trace/cross-review-main`)를 통과하지 않은 PR의 `main` 병합을 서버에서 강제로 막는 기능이지만, 개인 Free 요금제의 비공개 저장소에서는 지원되지 않아 건너뛰었습니다. 현재 적용된 로컬 훅과 PR 검사 기록은 그대로 동작하며, 병합 전 PR 화면에서 검사 통과 여부와 검토 이후 PR 제목·본문 변경 여부(변경 시 재검토·재기록 필요)를 직접 확인하시면 됩니다."
+
+**요금제 미지원 보고 예시(로컬 훅과 Check Run이 실제로 확인된 경우):** "GitHub Ruleset은 교차검토(`canvas-trace/cross-review-main`)를 통과하지 않은 PR의 `main` 병합을 서버에서 강제로 막는 기능이지만, 개인 Free 요금제의 비공개 저장소에서는 지원되지 않아 건너뛰었습니다. 현재 적용된 로컬 훅과 PR 검사 기록은 그대로 동작하며, 병합 전 PR 화면에서 검사 통과 여부와 검토 이후 PR 제목·본문 변경 여부(변경 시 재검토·재기록 필요)를 직접 확인하시면 됩니다."
 
 ### 1. 대상 저장소에 비공개 GitHub App 설치
 
@@ -189,10 +191,9 @@ Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 �
   2. Webhook의 **Active**를 해제하고, **Repository permissions**에서 `Checks: Read & write`와 `Pull requests: Read-only`를 지정한 뒤 **Only on this account**를 선택해 앱을 생성한다.
   3. 생성된 앱 설정 화면에서 숫자 **App ID**를 확인하고, **Generate a private key**로 개인키(`.pem`)를 내려받는다.
 
-* **대상 저장소 설치 및 권한 확인:**
-  * **설치 범위:** 앱 설정의 **Install App → Only select repositories**에서 실제 대상 저장소를 선택한다.
-  * **부여 권한 확인:** `Checks` 읽기·쓰기와 `Pull requests` 읽기 권한이 부여되었는지 확인한다.
-  * **조직 저장소 주의:** 조직 저장소는 조직의 앱 설치 권한을 가진 사람이 진행한다.
+* **대상 저장소 설치 및 권한 확인:** 조직 저장소는 조직의 앱 설치 권한을 가진 사람이 진행한다.
+  1. **설치 범위:** 앱 설정의 **Install App → Only select repositories**에서 실제 대상 저장소를 선택한다.
+  2. **부여 권한 확인:** `Checks` 읽기·쓰기와 `Pull requests` 읽기 권한이 부여되었는지 확인한다.
 
 * **완료 기준:** 대상 저장소가 비공개 GitHub App의 설치 범위에 포함되어 있고, `Checks` 읽기·쓰기와 `Pull requests` 읽기 권한이 부여되어 있다.
 
@@ -223,11 +224,17 @@ Python과 PyYAML은 Java·Go 등 대상 프로젝트의 의존성이 아니라 �
 
 #### ① 저장소 병합 방식·기본 커밋 메시지 설정
 
-* App 설치나 Ruleset 요금제와 무관하게 저장소 설정 변경 권한이 있으면 아래 명령을 적용한다. `<OWNER>/<REPO>`를 대상 저장소에 맞게 바꿔 실행하고, 응답 JSON으로 다섯 값이 기대대로 반영되었는지 확인한다. 원격 저장소 설정 변경 권한이 부족해 실패하면 원격 설정 미실시와 사유를 보고한다.
+App 설치나 Ruleset 요금제와 무관하게 저장소 설정 변경 권한이 있으면 아래 절차를 진행한다.
 
-  ```sh
-  gh api -X PATCH 'repos/<OWNER>/<REPO>' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=BLANK --jq '{allow_squash_merge, allow_merge_commit, allow_rebase_merge, squash_merge_commit_title, squash_merge_commit_message}'
-  ```
+1. `<OWNER>/<REPO>`를 대상 저장소에 맞게 바꿔 아래 명령을 실행한다.
+
+   ```sh
+   gh api -X PATCH 'repos/<OWNER>/<REPO>' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=BLANK --jq '{allow_squash_merge, allow_merge_commit, allow_rebase_merge, squash_merge_commit_title, squash_merge_commit_message}'
+   ```
+
+2. 응답 JSON으로 다섯 값이 기대대로 반영되었는지 확인한다.
+
+원격 저장소 설정 변경 권한이 부족해 실패하면 원격 설정 미실시와 사유를 보고한다.
 
 #### ② `main` 브랜치 Ruleset 연결 (App·요금제 지원 시)
 
@@ -258,7 +265,7 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 
 #### 공통 전제
 
-* [4단계 ②](#-main-브랜치-ruleset-연결-app요금제-지원-시)의 설정대로 `main` Ruleset이 활성화되어 있는지 확인한다.
+* [4단계 ②](#-main-브랜치-ruleset-연결-app요금제-지원-시)의 설정대로 `main` Ruleset이 활성화되어 있다.
 * 시험 계정은 시험 저장소에서 정상적인 푸시와 PR 병합 권한이 있으면서, Ruleset 우회 권한은 없는 일반 계정이다.
 * 모든 테스트 PR의 병합 대상 브랜치는 `main`이며, 별도 표기가 없는 PR 시험은 **최신 `main`을 포함하고 병합 충돌이 없는 작업 브랜치**에서 시작한다.
 * CLI 병합 명령은 우회·예약 플래그(`--auto`, `--admin`) 없이 `gh pr merge --squash`로 실행한다.
@@ -275,7 +282,7 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
 
 * **기대 결과:**
   * 웹과 CLI 양쪽에서 병합이 차단된다.
-  * 차단 사유가 브랜치 미최신화나 충돌이 아니라, **현재 커밋의 필수 검사 `canvas-trace/cross-review-main` 미충족**임을 확인한다.
+  * 차단 사유가 브랜치 미최신화나 충돌이 아니라, **현재 커밋의 필수 검사 `canvas-trace/cross-review-main` 미충족**으로 나타난다.
 
 #### TC-2. 지정 앱 외 출처의 동명 검사 성공 시 병합 차단 (웹·CLI)
 
@@ -286,10 +293,11 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
   2. GitHub Checks 화면 또는 API에서 다른 출처의 `canvas-trace/cross-review-main` 성공 기록이 **`PR-2`의 현재 `head_sha`**에 등록되었음을 확인한다.
   3. GitHub 웹의 `PR-2` 병합 가능 상태와 `gh pr merge <PR-2 번호> --squash` 실행 결과를 확인한다.
 
+     **주의:** GitHub 웹 화면에서 다른 출처의 검사가 성공으로 표시되고 병합 버튼이 활성화되더라도, 실제 병합 요청이 서버에서 거부될 수 있다. 화면 표시만으로 통과 여부를 판단하지 않고 최종 서버 응답과 차단 사유를 확인한다.
+
 * **기대 결과:**
   * **통과:** 다른 출처의 `canvas-trace/cross-review-main` 성공 기록이 `head_sha`에 존재하더라도, 병합 판정이 해당 `head_sha`를 기준으로 이루어지며 **지정 앱 출처의 필수 검사가 미충족**되었다는 사유로 웹과 CLI 양쪽에서 병합이 차단될 때 통과로 기록한다.
   * **미확인:** 임시 병합 커밋을 평가 중이거나 차단 사유가 일반적인 검사 대기로만 표시되어 출처 차이를 특정할 수 없으면 ‘미확인’으로 기록한다.
-  * **주의:** GitHub 웹 화면에서 다른 출처의 검사가 성공으로 표시되고 병합 버튼이 활성화되더라도, 실제 병합 요청이 서버에서 거부될 수 있다. 화면 표시만으로 통과 여부를 판단하지 않고 최종 서버 응답과 차단 사유를 확인한다.
 
 #### TC-3. 지정 앱 성공 기록 후 정상 squash 병합 허용 (웹·CLI 분리)
 
@@ -324,9 +332,12 @@ Ruleset 적용을 마친 뒤 아래 6개 테스트 케이스를 순서대로 실
   6. 새 커밋 기준으로 교차검토와 지정 앱의 `canvas-trace/cross-review-main` 성공 기록을 마친 뒤, 웹 또는 CLI 중 한쪽에서 squash 병합을 실행한다.
 
 * **기대 결과:**
-  * **선행 PR 병합 직후:** 기존 `canvas-trace/cross-review-main` 통과 기록이 남아 있어도, 웹과 CLI 양쪽에서 **브랜치가 최신 `main`보다 뒤처짐(Strict 미충족)**을 사유로 병합이 차단된다.
-  * **최신 `main` 반영 직후:** 최신화 조건은 해소되었으나, 웹과 CLI 양쪽에서 **새 커밋의 필수 검사 `canvas-trace/cross-review-main` 미충족**을 사유로 계속 차단된다.
-  * **새 커밋의 검사 성공 기록 후:** 새 커밋의 `canvas-trace/cross-review-main` 성공 기록 후 squash 병합이 정상 완료된다.
+
+  | 시점 | 브랜치·검사 상태 | 기대 병합 결과와 사유 |
+  |---|---|---|
+  | 선행 PR 병합 직후 | 브랜치가 최신 `main`보다 뒤처지고 기존 `canvas-trace/cross-review-main` 통과 기록은 남아 있다. | **브랜치가 최신 `main`보다 뒤처짐(Strict 미충족)**을 사유로 웹과 CLI 양쪽에서 병합이 차단된다. |
+  | 최신 `main` 반영 직후 | 브랜치 최신화 조건은 충족했고 새 커밋의 `canvas-trace/cross-review-main`은 아직 미기록이다. | **새 커밋의 필수 검사 `canvas-trace/cross-review-main` 미충족**을 사유로 웹과 CLI 양쪽에서 계속 차단된다. |
+  | 새 커밋의 검사 성공 기록 후 | 브랜치가 최신 `main`을 포함하고 새 커밋의 `canvas-trace/cross-review-main` 성공 기록이 있다. | 새 커밋의 필수 검사를 충족하여 squash 병합이 정상 완료된다. |
 
 #### TC-5. PR 없이 `main` 직접 push 차단 (폐기 가능한 시험용 저장소 전용)
 
