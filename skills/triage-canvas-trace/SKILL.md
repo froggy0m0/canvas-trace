@@ -58,7 +58,7 @@ disable-model-invocation: true
   - **실행 불가 시:** 실전 경로를 실행할 수 없으면 미검증 범위와 사유를 기록한다.
 - 최종 보고에 **자동 테스트 결과**, **실전 경로 확인 결과 또는 미검증 범위·사유**, **재현 전후 차이**, **이미 설치된 다른 저장소에 수동 반영이 필요한 변경 여부**를 모두 적는다.
 
-**완료 기준:** 단일 원본 구조·권한 테스트를 포함한 전체 `unittest`가 통과하고, 위 네 가지 필수 보고 항목이 빠짐없이 정리된다.
+**완료 기준:** 단일 원본 구조·권한 테스트를 포함한 전체 unittest가 통과하고, 위 네 가지 필수 보고 항목이 빠짐없이 정리된다.
 
 ---
 
@@ -78,7 +78,7 @@ disable-model-invocation: true
 
 - **Git URL 재작성과 테스트 경계**
   - **제약:** `git remote get-url --push`는 `insteadOf`/`pushInsteadOf` 설정에 따라 로컬 경로를 반환할 수 있어 `push_work.py`의 GitHub URL 검사에서 막힐 수 있다.
-  - **검증 방법:** `push_work.py` 인자 전달은 단위 테스트로, PR 생성은 실제 로컬 `push` 후 `open_pr.py`에 `--title`·`--body-file`을 넘기는 서브프로세스 실행으로 검증한다.
+  - **검증 방법:** `push_work.py` 인자 전달은 단위 테스트로, PR 생성은 실제 로컬 푸시 후 `open_pr.py`에 `--title`·`--body-file`을 넘기는 서브프로세스 실행으로 검증한다.
 
 - **SHA 고정으로 못 잡는 PR 설명 변경**
   - **제약:** `record_review.py`는 기록 시점에 `pr_text_sha256`을 대조하고 Check Run 요약에 남기지만, Check Run 기록 완료 이후에 PR 제목·본문만 수정된 경우는 `head_sha`·`base_sha`가 그대로라 자동 감지되지 않는다.
