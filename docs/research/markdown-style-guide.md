@@ -73,110 +73,129 @@
 
 ## 2. [Technical Writing] 목록·표·제목·서식 후보 (4개)
 
-* **[Technical Writing] 라벨형 목록 + 도입 문장**
-  * **1차 원문 출처:**
-    * Google Style Guide, [Lists](https://developers.google.com/style/lists) — "Introductory sentences for lists", "Description lists that use run-in headings"
-    * Google Style Guide, [Tables](https://developers.google.com/style/tables) — "Introductory sentences for tables"
-  * **원문 확인 규칙:** 여러 용어·개념을 설명할 때 항목 앞에 라벨을 두는 설명 목록을 사용할 수 있으며, 라벨 뒤 구분자는 콜론이나 마침표로 통일한다. 목록에는 보통 완전한 도입 문장을 붙이되 바로 앞 제목만으로 맥락이 충분하면 생략할 수 있다. 표에는 목적을 설명하는 완전한 도입 문장을 붙인다.
-  * **자체 적용:** 한 항목에 조건·형식·예외가 여럿 붙으면 상위 불릿에 한 줄 도입을 두고 하위 목록을 `**라벨:** 설명` 형태로 분리한다. (하위 목록 강제나 고정 라벨 명명법은 원문 규정이 아니다.)
-  * **참고 예시 (전 → 후):**
-    * 전:
-      ```markdown
-      - 재시도는 일시적 오류에 적용하고 최대 3회이며 인증 오류는 제외한다.
-      ```
-    * 후:
-      ```markdown
-      - **재시도 정책:** 일시적 오류에 한해 재시도를 적용한다.
-        - **횟수:** 최대 3회까지 재시도한다.
-        - **예외:** 인증 오류는 재시도하지 않는다.
-      ```
+### 라벨형 목록 + 도입 문장
 
-* **[Technical Writing] 목록 vs 표 선택**
-  * **1차 원문 출처:**
-    * Google Style Guide, [Tables](https://developers.google.com/style/tables) — "List or table?", "Places not to use tables", "Responsive tables"
-    * Plain Language Guidelines (GSA 아카이브), [Use tables to make complex material easier to understand](https://raw.githubusercontent.com/GSA/plainlanguage.gov/main/_pages/guidelines/design/use-tables-to-make-complex-material-easier-to-understand.md) — 본문 및 "Examples" → "If-then table"
-  * **원문 확인 규칙:** 표는 행·열 관계에 의미가 있는 자료에 사용한다. 한 열짜리 나열이나 긴 단순 목록을 공간 절약용 표로 만들지 않는다. 복잡한 조건과 결과를 명확히 전달하는 데 조건–결과표(If-then table)가 유용하다.
-  * **원문 확인 메모:** Google은 가능하면 화면 크기에 대응하는 표 CSS를 사용하도록 권고한다. 마크다운 표의 반응형 동작은 뷰어의 CSS 지원에 달려 있다.
-  * **참고 예시 (전 → 후):**
-    * 전: "일시적 오류는 최대 3회 재시도 후 실패하면 알림을 보낸다. 인증 오류는 재시도하지 않고 토큰을 갱신한다. 권한 오류는 재시도하지 않고 요청을 차단한다."
-    * 후:
-      ```markdown
-      오류 유형별 재시도 여부와 후속 조치는 다음과 같다.
+* **1차 원문 출처:**
+  * Google Style Guide, [Lists](https://developers.google.com/style/lists) — "Introductory sentences for lists", "Description lists that use run-in headings"
+  * Google Style Guide, [Tables](https://developers.google.com/style/tables) — "Introductory sentences for tables"
 
-      | 오류 유형 | 재시도 | 후속 조치 |
-      |---|---|---|
-      | 일시적 오류 | 최대 3회 | 실패 시 알림 전송 |
-      | 인증 오류 | 안 함 | 토큰 갱신 |
-      | 권한 오류 | 안 함 | 요청 차단 |
-      ```
+* **원문 확인 규칙:** 여러 용어·개념을 설명할 때 항목 앞에 라벨을 두는 설명 목록을 사용할 수 있으며, 라벨 뒤 구분자는 콜론이나 마침표로 통일한다. 목록에는 보통 완전한 도입 문장을 붙이되 바로 앞 제목만으로 맥락이 충분하면 생략할 수 있다. 표에는 목적을 설명하는 완전한 도입 문장을 붙인다.
 
-* **[Technical Writing] 소제목과 제목 계층**
-  * **1차 원문 출처:**
-    * Google Style Guide, [Headings and titles](https://developers.google.com/style/headings) — "Heading and title text", "Hierarchy and structure"
-    * Plain Language Guidelines (GSA 아카이브), [Add useful headings](https://raw.githubusercontent.com/GSA/plainlanguage.gov/main/_pages/guidelines/organize/add-useful-headings.md) — "Types of headings", "Add page-level structure", "Be concise and descriptive"
-  * **원문 확인 규칙:** 제목만으로 내용을 예측할 수 있게 구체적으로 쓴다. 독자가 실제로 묻는 질문을 알면 질문형 제목이 유용하다. 제목은 논리적 계층으로 구성하고 단계를 건너뛰지 않으며, 글자 크기를 바꾸려고 제목 단계를 선택하지 않는다.
-  * **참고 예시 (전 → 후):**
-    * 전:
-      ```markdown
-      ## 운영
-      #### 기타
-      배포 실패 시 이전 버전으로 복구한다.
-      ```
-    * 후:
-      ```markdown
-      ## 운영
-      ### 배포 실패 시 어떻게 복구하는가?
-      배포 실패 시 이전 버전으로 복구한다.
-      ```
+* **자체 적용:** 한 항목에 조건·형식·예외가 여럿 붙으면 상위 불릿에 한 줄 도입을 두고 하위 목록을 `**라벨:** 설명` 형태로 분리한다. (하위 목록 강제나 고정 라벨 명명법은 원문 규정이 아니다.)
 
-* **[Technical Writing] 서식 역할 분리 (백틱 · 볼드 · 이탤릭)**
-  * **1차 원문 출처:**
-    * Google Style Guide, [Text-formatting summary](https://developers.google.com/style/text-formatting) — "Bold", "Italic"
-    * Google Style Guide, [Code in text](https://developers.google.com/style/code-in-text) — 도입부, "Some specific items to put in code font"
-  * **원문 확인 규칙:** 파일명·명령어·코드 식별자·설정값 등은 코드 서식으로 표시해 문자열 경계를 분명하게 한다. Google 원문은 볼드를 UI 요소와 문장 앞 라벨에 사용하고 강조용 볼드는 금지하며, 이탤릭은 절제하고 중요성은 가능한 한 문구 자체로 전달한다.
-  * **자체 적용:**
-    * **백틱:** Google 원문의 코드 서식 기준을 바탕으로 파일명·명령어·코드 식별자·상태값·설정값과 마크다운 문법 리터럴 예시에 사용한다. (원문은 코드 서식 대상을 비한정 목록으로 다룬다.)
-    * **볼드:** Google 원문의 강조 금지 기준을 완화해, 마크다운 스캔 편의를 위해 항목 제목·라벨·핵심어에 볼드를 허용한다. (단, 문장 전체 남발은 지양한다.)
-  * **참고 예시 (전 → 후):**
-    * 전:
-      ```markdown
-      **config.yaml**에서 *retry_count*를 **3**으로 설정한다. **반드시 적용 전에 확인한다.**
-      ```
-    * 후:
-      ```markdown
-      `config.yaml`에서 `retry_count`를 `3`으로 설정한다. 적용 전에 값을 반드시 확인한다.
-      ```
+* **참고 예시 (전 → 후):**
+  * 전:
+    ```markdown
+    - 재시도는 일시적 오류에 적용하고 최대 3회이며 인증 오류는 제외한다.
+    ```
+  * 후:
+    ```markdown
+    - **재시도 정책:** 일시적 오류에 한해 재시도를 적용한다.
+      - **횟수:** 최대 3회까지 재시도한다.
+      - **예외:** 인증 오류는 재시도하지 않는다.
+    ```
+
+### 목록 vs 표 선택
+
+* **1차 원문 출처:**
+  * Google Style Guide, [Tables](https://developers.google.com/style/tables) — "List or table?", "Places not to use tables", "Responsive tables"
+  * Plain Language Guidelines (GSA 아카이브), [Use tables to make complex material easier to understand](https://raw.githubusercontent.com/GSA/plainlanguage.gov/main/_pages/guidelines/design/use-tables-to-make-complex-material-easier-to-understand.md) — 본문 및 "Examples" → "If-then table"
+
+* **원문 확인 규칙:** 표는 행·열 관계에 의미가 있는 자료에 사용한다. 한 열짜리 나열이나 긴 단순 목록을 공간 절약용 표로 만들지 않는다. 복잡한 조건과 결과를 명확히 전달하는 데 조건–결과표(If-then table)가 유용하다.
+
+* **원문 확인 메모:** Google은 가능하면 화면 크기에 대응하는 표 CSS를 사용하도록 권고한다. 마크다운 표의 반응형 동작은 뷰어의 CSS 지원에 달려 있다.
+
+* **참고 예시 (전 → 후):**
+  * 전: "일시적 오류는 최대 3회 재시도 후 실패하면 알림을 보낸다. 인증 오류는 재시도하지 않고 토큰을 갱신한다. 권한 오류는 재시도하지 않고 요청을 차단한다."
+  * 후:
+    ```markdown
+    오류 유형별 재시도 여부와 후속 조치는 다음과 같다.
+
+    | 오류 유형 | 재시도 | 후속 조치 |
+    |---|---|---|
+    | 일시적 오류 | 최대 3회 | 실패 시 알림 전송 |
+    | 인증 오류 | 안 함 | 토큰 갱신 |
+    | 권한 오류 | 안 함 | 요청 차단 |
+    ```
+
+### 소제목과 제목 계층
+
+* **1차 원문 출처:**
+  * Google Style Guide, [Headings and titles](https://developers.google.com/style/headings) — "Heading and title text", "Hierarchy and structure"
+  * Plain Language Guidelines (GSA 아카이브), [Add useful headings](https://raw.githubusercontent.com/GSA/plainlanguage.gov/main/_pages/guidelines/organize/add-useful-headings.md) — "Types of headings", "Add page-level structure", "Be concise and descriptive"
+
+* **원문 확인 규칙:** 제목만으로 내용을 예측할 수 있게 구체적으로 쓴다. 독자가 실제로 묻는 질문을 알면 질문형 제목이 유용하다. 제목은 논리적 계층으로 구성하고 단계를 건너뛰지 않으며, 글자 크기를 바꾸려고 제목 단계를 선택하지 않는다.
+
+* **참고 예시 (전 → 후):**
+  * 전:
+    ```markdown
+    ## 운영
+    #### 기타
+    배포 실패 시 이전 버전으로 복구한다.
+    ```
+  * 후:
+    ```markdown
+    ## 운영
+    ### 배포 실패 시 어떻게 복구하는가?
+    배포 실패 시 이전 버전으로 복구한다.
+    ```
+
+### 서식 역할 분리 (백틱 · 볼드 · 이탤릭)
+
+* **1차 원문 출처:**
+  * Google Style Guide, [Text-formatting summary](https://developers.google.com/style/text-formatting) — "Bold", "Italic"
+  * Google Style Guide, [Code in text](https://developers.google.com/style/code-in-text) — 도입부, "Some specific items to put in code font"
+
+* **원문 확인 규칙:** 파일명·명령어·코드 식별자·설정값 등은 코드 서식으로 표시해 문자열 경계를 분명하게 한다. Google 원문은 볼드를 UI 요소와 문장 앞 라벨에 사용하고 강조용 볼드는 금지하며, 이탤릭은 절제하고 중요성은 가능한 한 문구 자체로 전달한다.
+
+* **자체 적용:**
+  * **백틱:** Google 원문의 코드 서식 기준을 바탕으로 파일명·명령어·코드 식별자·상태값·설정값과 마크다운 문법 리터럴 예시에 사용한다. (원문은 코드 서식 대상을 비한정 목록으로 다룬다.)
+  * **볼드:** Google 원문의 강조 금지 기준을 완화해, 마크다운 스캔 편의를 위해 항목 제목·라벨·핵심어에 볼드를 허용한다. (단, 문장 전체 남발은 지양한다.)
+
+* **참고 예시 (전 → 후):**
+  * 전:
+    ```markdown
+    **config.yaml**에서 *retry_count*를 **3**으로 설정한다. **반드시 적용 전에 확인한다.**
+    ```
+  * 후:
+    ```markdown
+    `config.yaml`에서 `retry_count`를 `3`으로 설정한다. 적용 전에 값을 반드시 확인한다.
+    ```
 
 ---
 
 ## 3. [IA] 여백·시각적 분리 후보 (1개)
 
-* **[IA] 여백·시각적 분리 (White Space / Law of Proximity)**
-  * **1차 원문 출처:**
-    * NN/g, [Proximity Principle in Visual Design](https://www.nngroup.com/articles/gestalt-proximity/) — "Place Related Elements near Each Other"
-    * NN/g, [How Chunking Helps Content Processing](https://www.nngroup.com/articles/chunking/) — "Chunking Text Content"
-  * **원문 확인 규칙:** 관련 요소는 가깝게, 서로 다른 그룹은 더 멀리 배치해 여백 차이로 정보의 묶음과 경계를 드러낸다. 제목은 앞 절의 본문보다 자신이 설명하는 본문에 가깝게 둔다.
-  * **자체 적용:** 마크다운 소스에서는 하위 목록이 없는 일반 불릿 사이에는 빈 줄을 넣지 않고, 하위 목록을 포함한 최상위 항목 묶음이나 문단·목록 같은 서로 다른 블록 사이에 빈 줄을 둔다. (NN/g 근접성 원칙을 참고한 소스 편집 기준)
-  * **참고 예시 (전 → 후 — 마크다운 소스에서 그룹 경계 구분):**
-    * 전:
-      ```markdown
-      - **배포 전:**
-        - 통합 테스트 실행
-        - 설정값 확인
-      - **배포 후:**
-        - 헬스체크 확인
-        - 오류율 모니터링
-      ```
-    * 후:
-      ```markdown
-      - **배포 전:**
-        - 통합 테스트 실행
-        - 설정값 확인
+### 여백·시각적 분리 (White Space / Law of Proximity)
 
-      - **배포 후:**
-        - 헬스체크 확인
-        - 오류율 모니터링
-      ```
+* **1차 원문 출처:**
+  * NN/g, [Proximity Principle in Visual Design](https://www.nngroup.com/articles/gestalt-proximity/) — "Place Related Elements near Each Other"
+  * NN/g, [How Chunking Helps Content Processing](https://www.nngroup.com/articles/chunking/) — "Chunking Text Content"
+
+* **원문 확인 규칙:** 관련 요소는 가깝게, 서로 다른 그룹은 더 멀리 배치해 여백 차이로 정보의 묶음과 경계를 드러낸다. 제목은 앞 절의 본문보다 자신이 설명하는 본문에 가깝게 둔다.
+
+* **자체 적용:** 마크다운 소스에서는 하위 목록이 없는 일반 불릿 사이에는 빈 줄을 넣지 않고, 하위 목록을 포함한 최상위 항목 묶음이나 문단·목록 같은 서로 다른 블록 사이에 빈 줄을 둔다. (NN/g 근접성 원칙을 참고한 소스 편집 기준)
+
+* **참고 예시 (전 → 후 — 마크다운 소스에서 그룹 경계 구분):**
+  * 전:
+    ```markdown
+    - **배포 전:**
+      - 통합 테스트 실행
+      - 설정값 확인
+    - **배포 후:**
+      - 헬스체크 확인
+      - 오류율 모니터링
+    ```
+  * 후:
+    ```markdown
+    - **배포 전:**
+      - 통합 테스트 실행
+      - 설정값 확인
+
+    - **배포 후:**
+      - 헬스체크 확인
+      - 오류율 모니터링
+    ```
 
 ---
 
