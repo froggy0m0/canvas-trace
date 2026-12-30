@@ -2,6 +2,8 @@
 
 작업을 시작할 때 정본을 확인하고 캔버스를 작성한 뒤 커밋·푸시하며, 로컬 `pre-push` 검증을 통과하면 PR을 열고 메인 에이전트가 교차검토 결과를 GitHub Check Run(`main` 대상은 `canvas-trace/cross-review-main`, 그 외 대상은 `canvas-trace/cross-review`)으로 기록해 사람의 최종 squash 병합을 준비한다.
 
+에이전트는 작업 브랜치에서 변경을 커밋하고 PR·교차검토를 거쳐 사람에게 최종 병합을 인계하며, 로컬 `main` 브랜치에 직접 커밋·병합하거나 `gh pr merge`를 실행하지 않는다.
+
 ## 문서별 역할
 
 | 문서 | 역할 | 기록할 내용 |
