@@ -117,7 +117,12 @@ def result_path(commit_sha: str) -> Path:
 
 
 def save_result(
-    commit_sha: str, status: str, reason: str, *, canonical_sha: str | None = None
+    commit_sha: str,
+    status: str,
+    reason: str,
+    *,
+    canonical_sha: str | None = None,
+    blocked_by: str | None = None,
 ) -> None:
     path = result_path(commit_sha)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,11 +132,32 @@ def save_result(
             result = {"status": status, "reason": reason}
             if canonical_sha is not None:
                 result["canonical_sha"] = canonical_sha
+            if blocked_by is not None:
+                result["blocked_by"] = blocked_by
             json.dump(result, file, ensure_ascii=False)
             file.close()
             temporary_path.replace(path)
         finally:
             temporary_path.unlink(missing_ok=True)
+
+
+def is_completed_result(result: object, commit_sha: str) -> bool:
+    if not isinstance(result, dict):
+        return False
+    status = result.get("status")
+    reason = result.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return False
+    if status == "no_update":
+        return True
+    if status == "updated":
+        canonical_sha = result.get("canonical_sha")
+        return (
+            isinstance(canonical_sha, str)
+            and len(canonical_sha) == len(commit_sha)
+            and all(digit in "0123456789abcdef" for digit in canonical_sha)
+        )
+    return False
 
 
 def _current_head_sha() -> str | None:
@@ -162,17 +188,17 @@ def _retry_guidance(commit_sha: str, local_sha: str, head_sha: str | None) -> tu
             )
         return (
             f"현재 HEAD에서 {retry_command}를 실행해 복구한 뒤, "
-            "복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 후속 소스 커밋을 다시 적용·검증하고 작업 브랜치를 갱신해 push하세요.",
+            "복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 옛 자동 정본 커밋은 제외하고 후속 커밋을 다시 적용·검증하고 작업 브랜치를 갱신해 push하세요.",
             f"일시적 읽기 불가나 오판이면 현재 HEAD에서 {retry_command}를 실행해 복구한 뒤, "
-            "복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 후속 소스 커밋을 다시 적용·검증하고 작업 브랜치를 갱신해 push하세요.",
+            "복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 옛 자동 정본 커밋은 제외하고 후속 커밋을 다시 적용·검증하고 작업 브랜치를 갱신해 push하세요.",
         )
     if commit_sha != local_sha:
         return (
             f"후속 커밋이 쌓여 바로 재시도할 수 없습니다. "
             f"후속 작업과 커밋을 보존한 뒤 작업 브랜치에서 {commit_sha}를 현재 HEAD로 만들어 {retry_command}를 실행하고, "
-            "복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 후속 소스 커밋을 다시 적용·검증한 뒤 push하세요.",
+            "복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 옛 자동 정본 커밋은 제외하고 후속 커밋을 다시 적용·검증한 뒤 push하세요.",
             f"일시적 읽기 불가나 오판이면 후속 작업과 커밋을 보존한 뒤 작업 브랜치에서 {commit_sha}를 현재 HEAD로 만들어 "
-            f"{retry_command}를 실행하고, 복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 후속 소스 커밋을 다시 적용·검증한 뒤 push하세요.",
+            f"{retry_command}를 실행하고, 복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) 옛 자동 정본 커밋은 제외하고 후속 커밋을 다시 적용·검증한 뒤 push하세요.",
         )
     return (
         f"현재 HEAD({head_sha})가 {commit_sha}가 아니므로 작업 브랜치를 체크아웃해 {commit_sha}를 현재 HEAD로 만든 뒤 "
@@ -182,65 +208,99 @@ def _retry_guidance(commit_sha: str, local_sha: str, head_sha: str | None) -> tu
     )
 
 
+def _inspect_commit_problem(
+    commit_sha: str, local_sha: str, seen: set[str] | None = None
+) -> str | None:
+    visited = set() if seen is None else seen
+    visited.add(commit_sha)
+    path = result_path(commit_sha)
+    with open_review_lock(path) as lock:
+        if not wait_for_review(lock, commit_sha):
+            return (
+                f"{commit_sha}: 정본 갱신 대기 시간이 지났습니다. "
+                "갱신이 끝난 뒤 git push를 다시 실행하세요."
+            )
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
+            return f"{commit_sha}: 정본 검토 결과를 확인할 수 없습니다. {retry_instruction}"
+    if not isinstance(result, dict):
+        retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
+        return f"{commit_sha}: 정본 검토 결과 형식이 잘못되었습니다. {retry_instruction}"
+    status, reason = result.get("status"), result.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
+        return f"{commit_sha}: 정본 검토 이유가 기록되지 않았습니다. {retry_instruction}"
+    if status == "update_required":
+        return f"{commit_sha}: 정본 갱신이 아직 필요합니다. {reason}"
+    if status == "inconclusive":
+        _, inconclusive_retry_instruction = _retry_guidance(commit_sha, local_sha, _current_head_sha())
+        return (
+            f"{commit_sha}: 정본 검토 판단이 보류되었습니다. {reason} "
+            "문서 모순이면 해당 커밋을 수정(HEAD는 git commit --amend, 이전 커밋은 rebase 후 후속 커밋·정본 연결 재검증)하고, "
+            f"{inconclusive_retry_instruction}"
+        )
+    if status == "failed":
+        blocked_by = result.get("blocked_by")
+        if (
+            isinstance(blocked_by, str)
+            and len(blocked_by) == len(commit_sha)
+            and all(digit in "0123456789abcdef" for digit in blocked_by)
+            and blocked_by not in visited
+        ):
+            anc_check = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", blocked_by, local_sha],
+                capture_output=True,
+            )
+            if anc_check.returncode == 0:
+                blocker_problem = _inspect_commit_problem(blocked_by, local_sha, visited)
+                if blocker_problem is not None:
+                    return blocker_problem
+        retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
+        return f"{commit_sha}: 정본 검토에 실패했습니다. {reason} {retry_instruction}"
+    if status == "updated":
+        canonical_sha = result.get("canonical_sha")
+        if not isinstance(canonical_sha, str) or len(canonical_sha) != len(commit_sha) or any(
+            digit not in "0123456789abcdef" for digit in canonical_sha
+        ):
+            retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
+            return f"{commit_sha}: 정본 커밋 SHA가 기록되지 않았습니다. {retry_instruction}"
+        included = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", canonical_sha, local_sha],
+            capture_output=True,
+        )
+        if included.returncode:
+            head_sha = _current_head_sha()
+            in_head = head_sha is not None and subprocess.run(
+                ["git", "merge-base", "--is-ancestor", canonical_sha, head_sha],
+                capture_output=True,
+            ).returncode == 0
+            if in_head:
+                return (
+                    f"{commit_sha}: 정본 커밋 {canonical_sha}가 이번 push에 포함되지 않았습니다. "
+                    "정본 커밋을 포함해 git push를 다시 실행하세요."
+                )
+            retry_instruction, _ = _retry_guidance(commit_sha, local_sha, head_sha)
+            return f"{commit_sha}: 정본 커밋 {canonical_sha}가 현재 브랜치 이력에 없습니다. {retry_instruction}"
+        print(f"[pre-push] {commit_sha}: 정본 갱신 커밋을 확인했습니다.", file=sys.stderr)
+        return None
+    if status != "no_update":
+        retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
+        return f"{commit_sha}: 정본 검토 상태를 확인할 수 없습니다. {retry_instruction}"
+    print(f"[pre-push] {commit_sha}: 정본 갱신이 불필요해 내용 검증을 이어갑니다.", file=sys.stderr)
+    return None
+
+
 def review_problem(base_sha: str, local_sha: str, remote_sha: str) -> str | None:
-    args = ["git", "rev-list", local_sha, f"^{base_sha}"]
+    args = ["git", "rev-list", "--reverse", local_sha, f"^{base_sha}"]
     if remote_sha.strip("0"):
         args.append(f"^{remote_sha}")
     commits = subprocess.check_output(args, text=True).splitlines()
     for commit_sha in commits:
         if not needs_review(commit_sha):
             continue
-        path = result_path(commit_sha)
-        with open_review_lock(path) as lock:
-            if not wait_for_review(lock, commit_sha):
-                return (
-                    f"{commit_sha}: 정본 갱신 대기 시간이 지났습니다. "
-                    "갱신이 끝난 뒤 git push를 다시 실행하세요."
-                )
-            try:
-                result = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
-                return f"{commit_sha}: 정본 검토 결과를 확인할 수 없습니다. {retry_instruction}"
-        if not isinstance(result, dict):
-            retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
-            return f"{commit_sha}: 정본 검토 결과 형식이 잘못되었습니다. {retry_instruction}"
-        status, reason = result.get("status"), result.get("reason")
-        if not isinstance(reason, str) or not reason.strip():
-            retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
-            return f"{commit_sha}: 정본 검토 이유가 기록되지 않았습니다. {retry_instruction}"
-        if status == "update_required":
-            return f"{commit_sha}: 정본 갱신이 아직 필요합니다. {reason}"
-        if status == "inconclusive":
-            _, inconclusive_retry_instruction = _retry_guidance(commit_sha, local_sha, _current_head_sha())
-            return (
-                f"{commit_sha}: 정본 검토 판단이 보류되었습니다. {reason} "
-                "문서 모순이면 해당 커밋을 수정(HEAD는 git commit --amend, 이전 커밋은 rebase 후 후속 커밋·정본 연결 재검증)하고, "
-                f"{inconclusive_retry_instruction}"
-            )
-        if status == "failed":
-            retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
-            return f"{commit_sha}: 정본 검토에 실패했습니다. {reason} {retry_instruction}"
-        if status == "updated":
-            canonical_sha = result.get("canonical_sha")
-            if not isinstance(canonical_sha, str) or len(canonical_sha) != len(commit_sha) or any(
-                digit not in "0123456789abcdef" for digit in canonical_sha
-            ):
-                retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
-                return f"{commit_sha}: 정본 커밋 SHA가 기록되지 않았습니다. {retry_instruction}"
-            included = subprocess.run(
-                ["git", "merge-base", "--is-ancestor", canonical_sha, local_sha],
-                capture_output=True,
-            )
-            if included.returncode:
-                return (
-                    f"{commit_sha}: 정본 커밋 {canonical_sha}가 이번 push에 포함되지 않았습니다. "
-                    "정본 커밋을 포함해 git push를 다시 실행하세요."
-                )
-            print(f"[pre-push] {commit_sha}: 정본 갱신 커밋을 확인했습니다.", file=sys.stderr)
-            continue
-        if status != "no_update":
-            retry_instruction, _ = _retry_guidance(commit_sha, local_sha, _current_head_sha())
-            return f"{commit_sha}: 정본 검토 상태를 확인할 수 없습니다. {retry_instruction}"
-        print(f"[pre-push] {commit_sha}: 정본 갱신이 불필요해 내용 검증을 이어갑니다.", file=sys.stderr)
+        problem = _inspect_commit_problem(commit_sha, local_sha)
+        if problem is not None:
+            return problem
     return None
