@@ -25,6 +25,7 @@ import canonical_review  # noqa: E402
 import cli_chatgpt  # noqa: E402
 import cli_gemini  # noqa: E402
 import post_commit  # noqa: E402
+import post_merge  # noqa: E402
 import pre_commit  # noqa: E402
 import pre_push  # noqa: E402
 
@@ -1575,6 +1576,264 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
             subprocess.run(["git", "checkout", "maintenance/e2e"], cwd=work, check=True, capture_output=True)
             subprocess.run(["git", "merge", "--no-ff", "maintenance/e2e-side", "-m", "merge tool state"], cwd=work, env=env, check=True, capture_output=True)
             self.assertFalse(log_file.exists())
+
+    def test_post_commit_skips_cli_after_incomplete_ancestor_and_reports_oldest_on_pre_push(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                subprocess.run(["git", "checkout", "-b", "feat/skip"], check=True, capture_output=True)
+
+                # Commit A fails canonical review
+                (work / "app.py").write_text("v = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: commit A"], check=True, capture_output=True)
+                sha_a = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                canonical_review.save_result(sha_a, "failed", "타임아웃 실패")
+
+                # Follow-up commit B skips CLI and does not create canonical commit
+                (work / "app.py").write_text("v = 2\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: commit B"], check=True, capture_output=True)
+                sha_b = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                run_cli = Mock(return_value="NO_UPDATE\n갱신 불필요")
+                stderr_b = io.StringIO()
+                with contextlib.redirect_stderr(stderr_b):
+                    rc_b = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_b, 1)
+                run_cli.assert_not_called()
+                self.assertEqual(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(), sha_b)
+                self.assertIn(f"앞선 커밋 {sha_a}의 정본 검토가 완료되지 않아(failed)", stderr_b.getvalue())
+                self.assertIn("옛 자동 정본 커밋은 제외하고 후속 커밋을 다시 적용·검증", stderr_b.getvalue())
+                rec_b = json.loads(canonical_review.result_path(sha_b).read_text(encoding="utf-8"))
+                self.assertEqual(rec_b["status"], "failed")
+                self.assertEqual(rec_b["blocked_by"], sha_a)
+
+                # Intermediate non-review commit M + chained source commit C still point to root blocker A
+                (work / "README.md").write_text("# readme\n", encoding="utf-8")
+                subprocess.run(["git", "add", "README.md"], check=True)
+                subprocess.run(["git", "commit", "-m", "docs: readme"], check=True, capture_output=True)
+                (work / "app.py").write_text("v = 3\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: commit C"], check=True, capture_output=True)
+                sha_c = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                stderr_c = io.StringIO()
+                with contextlib.redirect_stderr(stderr_c):
+                    rc_c = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_c, 1)
+                run_cli.assert_not_called()
+                self.assertIn(f"앞선 커밋 {sha_a}의 정본 검토가 완료되지 않아(failed)", stderr_c.getvalue())
+                rec_c = json.loads(canonical_review.result_path(sha_c).read_text(encoding="utf-8"))
+                self.assertEqual(rec_c["blocked_by"], sha_a)
+
+                # pre-push review_problem reports oldest failed commit A first, not B or C
+                problem = canonical_review.review_problem(base_sha, sha_c, "0" * 40)
+                assert problem is not None
+                self.assertTrue(problem.startswith(f"{sha_a}:"), msg=problem)
+                self.assertIn(f"--retry {sha_a}", problem)
+
+                # Even when A is already the remote tip (excluded by ^remote_sha), B's blocked_by traces back to A
+                problem_remote_a = canonical_review.review_problem(base_sha, sha_b, sha_a)
+                assert problem_remote_a is not None
+                self.assertTrue(problem_remote_a.startswith(f"{sha_a}:"), msg=problem_remote_a)
+                self.assertIn(f"--retry {sha_a}", problem_remote_a)
+
+                # Rewinding to A, recovering A via --retry (creating A-정본), then cherry-picking B runs CLI normally
+                canonical_doc = (
+                    "---\ntype: Canonical\ntitle: 복구 명세\ndescription: 복구 후 재적용 테스트\n---\n\n"
+                    "- 명세 기준.\n"
+                )
+                proposal = json.dumps({
+                    "reason": "복구 시 정본 반영",
+                    "files": {"canvas-trace/knowledge/canonical/recovery.md": canonical_doc},
+                })
+                subprocess.run(["git", "reset", "--hard", sha_a], check=True, capture_output=True)
+                rc_retry_a = post_commit.main(
+                    ["--retry", sha_a],
+                    run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{proposal}",
+                )
+                self.assertEqual(rc_retry_a, 0)
+
+                subprocess.run(["git", "cherry-pick", sha_b], check=True, capture_output=True)
+                sha_b_reapplied = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                self.assertNotEqual(sha_b_reapplied, sha_b)
+                rc_b_reapplied = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_b_reapplied, 0)
+                self.assertEqual(run_cli.call_count, 1)
+                self.assertIsNone(canonical_review.review_problem(base_sha, sha_b_reapplied, "0" * 40))
+
+                # If A was recovered to no_update while B kept its SHA with blocked_by=A, review_problem points to B and --retry B succeeds
+                subprocess.run(["git", "reset", "--hard", sha_b], check=True, capture_output=True)
+                canonical_review.save_result(sha_a, "no_update", "갱신 불필요")
+                problem_after_a_ok = canonical_review.review_problem(base_sha, sha_b, sha_a)
+                assert problem_after_a_ok is not None
+                self.assertTrue(problem_after_a_ok.startswith(f"{sha_b}:"), msg=problem_after_a_ok)
+                rc_retry_b = post_commit.main(["--retry", sha_b], run_cli=run_cli)
+                self.assertEqual(rc_retry_b, 0)
+                self.assertEqual(run_cli.call_count, 2)
+
+                # Amending a failed HEAD commit replaces A (parent is main) and is NOT blocked by old A
+                subprocess.run(["git", "reset", "--hard", sha_a], check=True, capture_output=True)
+                canonical_review.save_result(sha_a, "inconclusive", "문서 모순")
+                (work / "app.py").write_text("v = 11\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "--amend", "-m", "feat: commit A amended"], check=True, capture_output=True)
+                rc_amended = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_amended, 0)
+                self.assertEqual(run_cli.call_count, 3)
+
+    def test_post_commit_skips_cli_after_more_than_64_non_review_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                subprocess.run(["git", "checkout", "-b", "feat/many-docs"], check=True, capture_output=True)
+                (work / "app.py").write_text("v = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: A"], check=True, capture_output=True)
+                sha_a = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                canonical_review.save_result(sha_a, "failed", "초기 실패")
+
+                for idx in range(66):
+                    (work / "README.md").write_text(f"# doc {idx}\n", encoding="utf-8")
+                    subprocess.run(["git", "add", "README.md"], check=True)
+                    subprocess.run(["git", "commit", "-m", f"docs: {idx}"], check=True, capture_output=True)
+
+                (work / "app.py").write_text("v = 2\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: B after 66 docs"], check=True, capture_output=True)
+                sha_b = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                run_cli = Mock(return_value="NO_UPDATE\n갱신 불필요")
+                rc_b = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_b, 1)
+                run_cli.assert_not_called()
+                rec_b = json.loads(canonical_review.result_path(sha_b).read_text(encoding="utf-8"))
+                self.assertEqual(rec_b["blocked_by"], sha_a)
+
+    def test_post_commit_skips_cli_on_in_progress_and_missing_canonical_ancestor(self) -> None:
+        import fcntl
+        from review_lock import open_review_lock, try_lock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                subprocess.run(["git", "checkout", "-b", "feat/edge"], check=True, capture_output=True)
+                (work / "app.py").write_text("v = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: A"], check=True, capture_output=True)
+                sha_a = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                (work / "app.py").write_text("v = 2\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: B"], check=True, capture_output=True)
+                sha_b = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                run_cli = Mock(return_value="NO_UPDATE\n갱신 불필요")
+
+                # 1. Ancestor A is actively locked (in_progress)
+                with open_review_lock(canonical_review.result_path(sha_a)) as lock_a:
+                    self.assertTrue(try_lock(lock_a, fcntl.LOCK_EX))
+                    stderr_prog = io.StringIO()
+                    with contextlib.redirect_stderr(stderr_prog):
+                        rc_prog = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_prog, 1)
+                run_cli.assert_not_called()
+                self.assertIn(f"앞선 커밋 {sha_a}의 정본 검토가 진행 중이어서", stderr_prog.getvalue())
+
+                # 2. Ancestor A claims updated with a canonical_sha missing from current history
+                base_sha = subprocess.check_output(["git", "rev-parse", "main"], text=True).strip()
+                canonical_review.save_result(sha_a, "updated", "정본 갱신됨", canonical_sha="f" * 40)
+                stderr_missing = io.StringIO()
+                with contextlib.redirect_stderr(stderr_missing):
+                    rc_missing = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_missing, 1)
+                run_cli.assert_not_called()
+                self.assertIn(f"앞선 커밋 {sha_a}의 정본 커밋이 현재 브랜치 이력에 없어", stderr_missing.getvalue())
+                rec_b = json.loads(canonical_review.result_path(sha_b).read_text(encoding="utf-8"))
+                self.assertEqual(rec_b["blocked_by"], sha_a)
+
+                # pre-push review_problem (even with A as remote tip) guides --retry A when canonical_sha is missing from HEAD
+                problem_missing = canonical_review.review_problem(base_sha, sha_b, sha_a)
+                assert problem_missing is not None
+                self.assertIn(f"{sha_a}: 정본 커밋 {'f' * 40}가 현재 브랜치 이력에 없습니다.", problem_missing)
+                self.assertIn(f"--retry {sha_a}", problem_missing)
+
+                # Following the guidance: reset to A, --retry A actually re-runs CLI and recreates canonical commit, then B' succeeds
+                canonical_doc = (
+                    "---\ntype: Canonical\ntitle: 누락 복구 명세\ndescription: 누락 정본 재시도 복구 테스트\n---\n\n"
+                    "- 명세 기준.\n"
+                )
+                proposal = json.dumps({
+                    "reason": "누락된 정본 커밋 재생성",
+                    "files": {"canvas-trace/knowledge/canonical/missing-recovery.md": canonical_doc},
+                })
+                subprocess.run(["git", "reset", "--hard", sha_a], check=True, capture_output=True)
+                rc_retry_missing = post_commit.main(
+                    ["--retry", sha_a],
+                    run_cli=lambda prompt, timeout=128: f"UPDATE_NEEDED\n{proposal}",
+                )
+                self.assertEqual(rc_retry_missing, 0)
+                recreated_rec = json.loads(canonical_review.result_path(sha_a).read_text(encoding="utf-8"))
+                self.assertEqual(recreated_rec["status"], "updated")
+                self.assertNotEqual(recreated_rec["canonical_sha"], "f" * 40)
+
+                subprocess.run(["git", "cherry-pick", sha_b], check=True, capture_output=True)
+                sha_b_after_recovery = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                rc_b_after = post_commit.main([], run_cli=run_cli)
+                self.assertEqual(rc_b_after, 0)
+                self.assertEqual(run_cli.call_count, 1)
+                self.assertIsNone(canonical_review.review_problem(base_sha, sha_b_after_recovery, "0" * 40))
+
+    def test_post_merge_skips_cli_when_either_parent_has_incomplete_canonical_review(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work, _ = init_repo_with_bare(base)
+            install_bundled_hooks(work)
+            log_file = base / "cli.log"
+            env = create_mock_review_clis(base / "bin", log_file, review_mode="no_update")
+
+            with contextlib.chdir(work):
+                # 1. First parent has incomplete (inconclusive) commit A
+                subprocess.run(["git", "checkout", "-b", "feat/merge-p1"], check=True, capture_output=True)
+                (work / "app.py").write_text("v = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "--no-verify", "-m", "feat: A"], env=env, check=True, capture_output=True)
+                sha_a = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                canonical_review.save_result(sha_a, "inconclusive", "문서 근거 충돌")
+                log_file.unlink(missing_ok=True)
+
+                subprocess.run(["git", "checkout", "main"], check=True, capture_output=True)
+                (work / "main_only.py").write_text("m = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "main_only.py"], check=True)
+                subprocess.run(["git", "commit", "--no-verify", "-m", "chore: main update"], env=env, check=True, capture_output=True)
+                log_file.unlink(missing_ok=True)
+                subprocess.run(["git", "checkout", "feat/merge-p1"], check=True, capture_output=True)
+
+                merge_p1 = subprocess.run(
+                    ["git", "merge", "--no-ff", "--no-edit", "main"],
+                    env=env, capture_output=True, text=True, check=True,
+                )
+                merge_p1_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                self.assertFalse(log_file.exists())
+                self.assertIn(f"앞선 커밋 {sha_a}의 정본 검토가 완료되지 않아(inconclusive)", merge_p1.stderr)
+                rec_p1 = json.loads(canonical_review.result_path(merge_p1_sha).read_text(encoding="utf-8"))
+                self.assertEqual(rec_p1["status"], "failed")
+                self.assertEqual(rec_p1["blocked_by"], sha_a)
+
+                # 2. Second parent (merged branch) has incomplete commit A while first parent is clean
+                subprocess.run(["git", "checkout", "-b", "feat/clean-target", "main"], check=True, capture_output=True)
+                merge_p2 = subprocess.run(
+                    ["git", "merge", "--no-ff", "--no-edit", sha_a],
+                    env=env, capture_output=True, text=True, check=True,
+                )
+                merge_p2_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                self.assertFalse(log_file.exists())
+                self.assertIn(f"앞선 커밋 {sha_a}의 정본 검토가 완료되지 않아(inconclusive)", merge_p2.stderr)
+                rec_p2 = json.loads(canonical_review.result_path(merge_p2_sha).read_text(encoding="utf-8"))
+                self.assertEqual(rec_p2["status"], "failed")
+                self.assertEqual(rec_p2["blocked_by"], sha_a)
 
 
 if __name__ == "__main__":

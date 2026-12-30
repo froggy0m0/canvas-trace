@@ -9,7 +9,15 @@ import sys
 sys.dont_write_bytecode = True  # 대상 저장소에 __pycache__ 생성을 막는다.
 
 from canonical_commit import commit_proposal
-from canonical_review import AUTHORING_CRITERIA, COMMON_CRITERIA, needs_review, repository_root, result_path, save_result
+from canonical_review import (
+    AUTHORING_CRITERIA,
+    COMMON_CRITERIA,
+    is_completed_result,
+    needs_review,
+    repository_root,
+    result_path,
+    save_result,
+)
 from cli_gemini import run_prompt
 from review_lock import open_review_lock, try_lock
 
@@ -76,23 +84,101 @@ def review_commit(
     return int(status not in ("updated", "no_update"))
 
 
-def _is_completed_result(result: object, commit_sha: str) -> bool:
-    if not isinstance(result, dict):
-        return False
-    status = result.get("status")
-    reason = result.get("reason")
-    if not isinstance(reason, str) or not reason.strip():
-        return False
-    if status == "no_update":
-        return True
-    if status == "updated":
-        canonical_sha = result.get("canonical_sha")
-        return (
-            isinstance(canonical_sha, str)
-            and len(canonical_sha) == len(commit_sha)
-            and all(digit in "0123456789abcdef" for digit in canonical_sha)
+def _blocking_ancestor(commit_sha: str) -> tuple[str, str] | None:
+    canonical_dir = result_path(commit_sha).parent
+    if not canonical_dir.is_dir():
+        return None
+    recorded_shas = {
+        entry.stem
+        for entry in canonical_dir.iterdir()
+        if entry.suffix in {".json", ".lock"} and entry.stem != commit_sha
+    }
+    if not recorded_shas:
+        return None
+
+    ordered_ancestors = [
+        line
+        for line in subprocess.check_output(
+            ["git", "rev-list", "--reverse", commit_sha],
+            text=True,
+        ).splitlines()
+        if line and line != commit_sha
+    ]
+    if not ordered_ancestors:
+        return None
+    ancestor_set = set(ordered_ancestors)
+
+    fallback: tuple[str, str] | None = None
+    for anc in ordered_ancestors:
+        if anc not in recorded_shas:
+            continue
+        res_file = result_path(anc)
+        lock_file = res_file.with_suffix(".lock")
+        if lock_file.is_file():
+            with lock_file.open("rb") as lock:
+                if not try_lock(lock, fcntl.LOCK_SH):
+                    return anc, "in_progress"
+        if res_file.is_file():
+            try:
+                data = json.loads(res_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return anc, "corrupted"
+            if is_completed_result(data, anc):
+                if data["status"] == "updated" and data["canonical_sha"] not in ancestor_set:
+                    return anc, "missing_canonical"
+                continue
+            status = (
+                data["status"]
+                if isinstance(data, dict) and isinstance(data.get("status"), str)
+                else "corrupted"
+            )
+            if isinstance(data, dict) and isinstance(data.get("blocked_by"), str) and data["blocked_by"]:
+                if fallback is None:
+                    fallback = (anc, status)
+                continue
+            return anc, status
+        if needs_review(anc):
+            return anc, "missing_result"
+    return fallback
+
+
+def _skip_due_to_blocker(commit_sha: str, blocker_sha: str, blocker_status: str, source_label: str) -> int:
+    if blocker_status == "in_progress":
+        reason = f"앞선 커밋 {blocker_sha}의 정본 검토가 진행 중이어서 이번 커밋의 정본 검토를 건너뛰었습니다."
+        save_result(commit_sha, "failed", reason, blocked_by=blocker_sha)
+        print(
+            f"[{source_label}] {reason} 앞선 커밋의 검토 완료를 확인한 뒤 복구 또는 재시도하세요.",
+            file=sys.stderr,
         )
-    return False
+        return 1
+    if blocker_status == "missing_canonical":
+        reason = f"앞선 커밋 {blocker_sha}의 정본 커밋이 현재 브랜치 이력에 없어 이번 커밋의 정본 검토를 건너뛰었습니다."
+    else:
+        reason = f"앞선 커밋 {blocker_sha}의 정본 검토가 완료되지 않아({blocker_status}) 이번 커밋의 정본 검토를 건너뛰었습니다."
+    save_result(commit_sha, "failed", reason, blocked_by=blocker_sha)
+    retry_command = f"python3 canvas-trace/hooks/post_commit.py --retry {blocker_sha}"
+    print(
+        f"[{source_label}] {reason} "
+        f"후속 작업과 커밋을 별도 브랜치 등으로 보존한 뒤 작업 브랜치에서 {blocker_sha}를 현재 HEAD로 만들어 "
+        f"{retry_command}를 실행하고, 복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) "
+        "옛 자동 정본 커밋은 제외하고 후속 커밋을 다시 적용·검증하세요.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _is_completed_in_history(result: object, commit_sha: str) -> bool:
+    if not is_completed_result(result, commit_sha):
+        return False
+    assert isinstance(result, dict)
+    if result["status"] == "updated":
+        canonical_sha = result["canonical_sha"]
+        included = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", canonical_sha, "HEAD"],
+            capture_output=True,
+        )
+        return included.returncode == 0
+    return True
 
 
 def process_commit(
@@ -119,9 +205,13 @@ def process_commit(
                 previous = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 previous = None
-            if _is_completed_result(previous, commit_sha):
+            if _is_completed_in_history(previous, commit_sha):
                 print(f"[{source_label}] 이 커밋의 정본 검토가 이미 완료됐습니다.", file=sys.stderr)
                 return 0
+        blocker = _blocking_ancestor(commit_sha)
+        if blocker is not None:
+            blocker_sha, blocker_status = blocker
+            return _skip_due_to_blocker(commit_sha, blocker_sha, blocker_status, source_label)
         return review_commit(commit_sha, source_label=source_label, run_cli=run_cli, timeout=timeout)
 
 
@@ -154,7 +244,7 @@ def main(
                     f"[post-commit] 현재 HEAD({head_sha})가 {commit_sha}가 아니므로 바로 재시도할 수 없습니다. "
                     f"후속 작업과 커밋을 별도 브랜치 등으로 보존한 뒤 작업 브랜치에서 {commit_sha}를 현재 HEAD로 만들어 "
                     f"{retry_command}를 실행하고, 복구 후 HEAD를 기준으로(정본 커밋이 생성됐다면 그 위에) "
-                    "후속 소스 커밋을 다시 적용·검증하세요.",
+                    "옛 자동 정본 커밋은 제외하고 후속 커밋을 다시 적용·검증하세요.",
                     file=sys.stderr,
                 )
             return 1
