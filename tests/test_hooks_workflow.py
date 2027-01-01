@@ -1957,6 +1957,8 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
                 subject_4 = subprocess.check_output(["git", "show", "-s", "--format=%s", canonical_sha_4], text=True).strip()
                 self.assertEqual(subject_4, "정본 갱신: 공통 규칙, 공통 규칙")
                 raw_msg_4 = subprocess.check_output(["git", "show", "-s", "--format=%B", canonical_sha_4], text=True)
+                self.assertIn("—", raw_msg_4.splitlines())
+                self.assertIn("›8", raw_msg_4)
                 parsed_trailers_4 = subprocess.check_output(
                     ["git", "interpret-trailers", "--parse"],
                     input=raw_msg_4,
