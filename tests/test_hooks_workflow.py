@@ -103,6 +103,9 @@ sys.exit(1)
 
 
 class WorkflowHooksRegressionTests(unittest.TestCase):
+    def test_sanitize_commit_reason_neutralizes_multicharacter_comment_scissors_line(self) -> None:
+        self.assertEqual(canonical_commit._sanitize_commit_reason("// ------------------------ >8 ------------------------"), "// ------------------------ ›8 ------------------------")
+
     def test_cli_gemini_builds_print_command_with_git_read_permissions(self) -> None:
         prompt = "Compare A and C.\nReturn PASS."
         command = cli_gemini.build_command(prompt, timeout=60.5)
@@ -1834,6 +1837,192 @@ class WorkflowHooksRegressionTests(unittest.TestCase):
                 rec_p2 = json.loads(canonical_review.result_path(merge_p2_sha).read_text(encoding="utf-8"))
                 self.assertEqual(rec_p2["status"], "failed")
                 self.assertEqual(rec_p2["blocked_by"], sha_a)
+
+    def test_canonical_commit_message_includes_titles_reason_and_valid_source_commit_trailer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                subprocess.run(["git", "checkout", "-b", "feat/canonical-msg"], check=True, capture_output=True)
+                (work / "app.py").write_text("v = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: login policy"], check=True, capture_output=True)
+                source_sha_1 = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                subprocess.run(["git", "config", "--local", "commit.cleanup", "strip"], check=True)
+
+                # 1. Single canonical doc with multiline YAML title & CRLF reason
+                doc_login = (
+                    "---\n"
+                    "type: Canonical\n"
+                    "title: >-\n"
+                    "  로그인\n"
+                    "  정책\n"
+                    "description: 로그인 기준을 정의한다.\n"
+                    "---\n\n"
+                    "- 로그인 정책 기준.\n"
+                )
+                proposal_1 = json.dumps({
+                    "reason": "#123 로그인 실패 잠금 기준을 추가했다.\r\n기존 로그인 정책 문서에 반영했다.",
+                    "files": {"canvas-trace/knowledge/canonical/a-login.md": doc_login},
+                })
+                canonical_sha_1, returned_reason = canonical_commit.commit_proposal(source_sha_1, proposal_1, root=work)
+                self.assertEqual(returned_reason, "#123 로그인 실패 잠금 기준을 추가했다.\n기존 로그인 정책 문서에 반영했다.")
+
+                subject_1 = subprocess.check_output(["git", "show", "-s", "--format=%s", canonical_sha_1], text=True).strip()
+                body_1 = subprocess.check_output(["git", "show", "-s", "--format=%b", canonical_sha_1], text=True)
+                raw_msg_1 = subprocess.check_output(["git", "show", "-s", "--format=%B", canonical_sha_1], text=True)
+                self.assertEqual(subject_1, "정본 갱신: 로그인 정책")
+                self.assertEqual(
+                    body_1.strip(),
+                    f"#123 로그인 실패 잠금 기준을 추가했다.\n기존 로그인 정책 문서에 반영했다.\n\nSource-Commit: {source_sha_1}",
+                )
+                parsed_trailers_1 = subprocess.check_output(
+                    ["git", "interpret-trailers", "--parse"],
+                    input=raw_msg_1,
+                    text=True,
+                ).splitlines()
+                self.assertEqual(parsed_trailers_1, [f"Source-Commit: {source_sha_1}"])
+                # Index link also uses normalized single-line title
+                index_text = (work / canonical_review.INDEX_PATH).read_text(encoding="utf-8")
+                self.assertIn("- [로그인 정책](canonical/a-login.md)", index_text)
+
+                # 2. Multiple canonical docs in reverse JSON key order + unchanged file excluded
+                (work / "app.py").write_text("v = 2\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: session and auth"], check=True, capture_output=True)
+                source_sha_2 = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                doc_session = (
+                    "---\ntype: Canonical\ntitle: 세션 만료\ndescription: 세션 기준.\n---\n\n- 15분 만료.\n"
+                )
+                doc_auth = (
+                    "---\ntype: Canonical\ntitle: 권한 기준\ndescription: 권한 기준.\n---\n\n- 역할 분리.\n"
+                )
+                # Intentionally insert keys in reverse path order (z before b) and include unchanged a-login.md
+                proposal_2 = json.dumps({
+                    "reason": "세션 만료와 권한 기준을 함께 반영했다.",
+                    "files": {
+                        "canvas-trace/knowledge/canonical/z-session.md": doc_session,
+                        "canvas-trace/knowledge/canonical/b-auth.md": doc_auth,
+                        "canvas-trace/knowledge/canonical/a-login.md": doc_login,
+                    },
+                })
+                canonical_sha_2, _ = canonical_commit.commit_proposal(source_sha_2, proposal_2, root=work)
+                subject_2 = subprocess.check_output(["git", "show", "-s", "--format=%s", canonical_sha_2], text=True).strip()
+                # Sorted by relative path: b-auth.md (권한 기준), z-session.md (세션 만료); unchanged a-login.md excluded
+                self.assertEqual(subject_2, "정본 갱신: 권한 기준, 세션 만료")
+                raw_msg_2 = subprocess.check_output(["git", "show", "-s", "--format=%B", canonical_sha_2], text=True)
+                parsed_trailers_2 = subprocess.check_output(
+                    ["git", "interpret-trailers", "--parse"],
+                    input=raw_msg_2,
+                    text=True,
+                ).splitlines()
+                self.assertEqual(parsed_trailers_2, [f"Source-Commit: {source_sha_2}"])
+
+                # 3. Index-only update when canonical file content is identical (even under core.autocrlf=true CRLF worktree)
+                subprocess.run(["git", "config", "--local", "core.autocrlf", "true"], check=True)
+                b_auth_path = work / "canvas-trace/knowledge/canonical/b-auth.md"
+                b_auth_path.unlink()
+                subprocess.run(["git", "checkout", "--", "canvas-trace/knowledge/canonical/b-auth.md"], check=True)
+                self.assertIn(b"\r\n", b_auth_path.read_bytes())
+                (work / canonical_review.INDEX_PATH).unlink()
+                subprocess.run(["git", "add", "-u", canonical_review.INDEX_PATH], check=True)
+                subprocess.run(["git", "commit", "-m", "chore: drop index for test"], check=True, capture_output=True)
+                source_sha_3 = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                proposal_3 = json.dumps({
+                    "reason": "누락된 정본 인덱스를 복구했다.",
+                    "files": {"canvas-trace/knowledge/canonical/b-auth.md": doc_auth},
+                })
+                canonical_sha_3, _ = canonical_commit.commit_proposal(source_sha_3, proposal_3, root=work)
+                subject_3 = subprocess.check_output(["git", "show", "-s", "--format=%s", canonical_sha_3], text=True).strip()
+                self.assertEqual(subject_3, "정본 갱신: 정본 인덱스")
+                subprocess.run(["git", "config", "--local", "core.autocrlf", "false"], check=True)
+
+                # 4. Same-title distinct canonical files are both listed, and '---' in reason stays trailer-safe
+                (work / "app.py").write_text("v = 3\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: shared title docs"], check=True, capture_output=True)
+                source_sha_4 = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+                doc_dup_1 = "---\ntype: Canonical\ntitle: 공통 규칙\ndescription: 규칙 A.\n---\n\n- A.\n"
+                doc_dup_2 = "---\ntype: Canonical\ntitle: 공통 규칙\ndescription: 규칙 B.\n---\n\n- B.\n"
+                proposal_4 = json.dumps({
+                    "reason": "첫 문장.\n---\n둘째 문장.\n# ------------------------ >8 ------------------------\n셋째 문장.",
+                    "files": {
+                        "canvas-trace/knowledge/canonical/d1.md": doc_dup_1,
+                        "canvas-trace/knowledge/canonical/d2.md": doc_dup_2,
+                    },
+                })
+                canonical_sha_4, _ = canonical_commit.commit_proposal(source_sha_4, proposal_4, root=work)
+                subject_4 = subprocess.check_output(["git", "show", "-s", "--format=%s", canonical_sha_4], text=True).strip()
+                self.assertEqual(subject_4, "정본 갱신: 공통 규칙, 공통 규칙")
+                raw_msg_4 = subprocess.check_output(["git", "show", "-s", "--format=%B", canonical_sha_4], text=True)
+                parsed_trailers_4 = subprocess.check_output(
+                    ["git", "interpret-trailers", "--parse"],
+                    input=raw_msg_4,
+                    text=True,
+                ).splitlines()
+                self.assertEqual(parsed_trailers_4, [f"Source-Commit: {source_sha_4}"])
+
+                # 5. NUL and invalid UTF-8 in reason and YAML title are rejected before modifying any files
+                bad_nul_proposal = json.dumps({
+                    "reason": "잘못된\x00이유",
+                    "files": {"canvas-trace/knowledge/canonical/c-bad.md": doc_auth},
+                })
+                with self.assertRaisesRegex(ValueError, "NUL"):
+                    canonical_commit.commit_proposal(canonical_sha_4, bad_nul_proposal, root=work)
+                self.assertFalse((work / "canvas-trace/knowledge/canonical/c-bad.md").exists())
+
+                bad_utf8_proposal = json.dumps({
+                    "reason": "잘못된 \ud800 이유",
+                    "files": {"canvas-trace/knowledge/canonical/c-bad.md": doc_auth},
+                })
+                with self.assertRaisesRegex(ValueError, "UTF-8"):
+                    canonical_commit.commit_proposal(canonical_sha_4, bad_utf8_proposal, root=work)
+                self.assertFalse((work / "canvas-trace/knowledge/canonical/c-bad.md").exists())
+
+                bad_title_utf8 = "---\ntype: Canonical\ntitle: \"제목 \\ud800\"\ndescription: 설명.\n---\n\n- 본문.\n"
+                with self.assertRaisesRegex(ValueError, "UTF-8"):
+                    canonical_commit.validate_canonical_content(
+                        "canvas-trace/knowledge/canonical/c-bad.md",
+                        bad_title_utf8,
+                    )
+                with self.assertRaisesRegex(ValueError, "NUL"):
+                    canonical_commit.validate_canonical_content(
+                        "canvas-trace/knowledge/canonical/c-bad.md",
+                        "---\ntype: Canonical\ntitle: \"제목\\0\"\ndescription: 설명.\n---\n\n- 본문.\n",
+                    )
+
+    def test_post_commit_prompt_and_workflow_doc_define_commit_context_and_canonical_reason(self) -> None:
+        workflow_text = WORKFLOW_DOC.read_text(encoding="utf-8")
+        self.assertIn("작업 커밋 메시지 작성 기준", workflow_text)
+        self.assertIn("##### 후속 작업 커밋 메시지 예시", workflow_text)
+        self.assertIn("PR 병합 전 작업·검토 단위", workflow_text)
+        self.assertIn("squash 병합 커밋", workflow_text)
+        self.assertIn("본문 생략", workflow_text)
+        self.assertIn("본문 보충(1~2문장)", workflow_text)
+        self.assertIn("최초 작업 커밋", workflow_text)
+        self.assertIn("후속 작업 커밋", workflow_text)
+        self.assertIn("근거 참조", workflow_text)
+        self.assertIn("결정 갱신", workflow_text)
+        self.assertIn("정본 갱신: <제목>", workflow_text)
+        self.assertIn("Source-Commit: <커밋-SHA>", workflow_text)
+
+        captured_prompts: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            work, _ = init_repo_with_bare(Path(tmp))
+            with contextlib.chdir(work):
+                (work / "app.py").write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "app.py"], check=True)
+                subprocess.run(["git", "commit", "-m", "feat: prompt check"], check=True, capture_output=True)
+                rc = post_commit.main(
+                    [],
+                    run_cli=lambda prompt, timeout=128: (captured_prompts.append(prompt) or "NO_UPDATE\n불필요"),
+                )
+                self.assertEqual(rc, 0)
+        self.assertEqual(len(captured_prompts), 1)
+        self.assertIn("1~3문장", captured_prompts[0])
+        self.assertIn("자동 정본 커밋 본문에 사용되므로", captured_prompts[0])
 
 
 if __name__ == "__main__":

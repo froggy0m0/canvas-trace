@@ -40,6 +40,7 @@ def review_commit(
         "NO_UPDATE 또는 INCONCLUSIVE라면 둘째 줄부터 판단 이유를 적어. "
         "UPDATE_NEEDED라면 나머지 출력은 코드 블록 없이 JSON 객체 하나만 적어. "
         '형식은 {"reason": "갱신 이유", "files": {"저장소 기준 파일 경로": "수정 후 파일 전체 내용"}}이야. '
+        "reason은 자동 정본 커밋 본문에 사용되므로, 캔버스 원문이나 로컬 진단 로그를 복사하지 말고 갱신 필요성과 핵심 정본 변경을 1~3문장으로 간결하게 적어. "
         "files에는 canvas-trace/knowledge/canonical/ 아래에서 추가하거나 수정할 Markdown 파일만 넣어. "
         "(canvas-trace/knowledge/index.md는 스크립트가 자동 등록하므로 files에 넣지 마.) "
         "각 정본 파일 맨 위에는 YAML frontmatter로 type: Canonical과 비어 있지 않은 title, description을 반드시 넣고 "
