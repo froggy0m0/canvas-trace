@@ -59,7 +59,14 @@ def validate_canonical_content(name: str, content: str) -> str:
     body = "\n".join(lines[boundary + 1 :]).strip()
     if not body:
         raise ValueError(f"정본 본문 내용이 비어 있습니다: {name}")
-    return metadata["title"].strip()
+    title = " ".join(metadata["title"].split())
+    if "\x00" in title:
+        raise ValueError(f"정본 YAML의 title에 NUL 문자를 포함할 수 없습니다: {name}")
+    try:
+        title.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"정본 YAML의 title을 UTF-8로 인코딩할 수 없습니다: {name} ({error})") from error
+    return title
 
 
 def _normalize_index_target(target: str) -> str | None:
@@ -296,6 +303,34 @@ def _check_safe_path(name: str, root: Path) -> Path:
     return path
 
 
+def _canonical_commit_subject(
+    canonical_titles: list[tuple[str, str]],
+    staged_changed: set[str],
+) -> str:
+    changed_titles = [
+        title for name, title in canonical_titles if name in staged_changed
+    ]
+    if changed_titles:
+        return f"정본 갱신: {', '.join(changed_titles)}"
+    if INDEX_PATH in staged_changed:
+        return "정본 갱신: 정본 인덱스"
+    return "정본 갱신"
+
+
+def _sanitize_commit_reason(reason: str) -> str:
+    """Normalize line endings and neutralize Git patch and scissors lines so trailers stay parseable."""
+    normalized = reason.replace("\r\n", "\n").replace("\r", "\n").strip()
+    sanitized_lines = []
+    for line in normalized.splitlines():
+        if re.match(r"^\S+[ \t]+-{4,}[ \t]+>8[ \t]+-{4,}[ \t]*$", line):
+            sanitized_lines.append(line.replace(">8", "›8", 1))
+        elif re.match(r"^---(?:[ \t]|$)", line):
+            sanitized_lines.append("—" + line[3:])
+        else:
+            sanitized_lines.append(line)
+    return "\n".join(sanitized_lines)
+
+
 def commit_proposal(source_sha: str, proposal: str, *, root: Path | None = None) -> tuple[str, str]:
     root = repository_root() if root is None else root
     run_git = partial(git, root)
@@ -306,12 +341,21 @@ def commit_proposal(source_sha: str, proposal: str, *, root: Path | None = None)
     files = data.get("files")
     if not isinstance(reason, str) or not reason.strip() or not isinstance(files, dict) or not files:
         raise ValueError("정본 수정안에 갱신 이유와 변경할 파일이 필요합니다.")
+    if "\x00" in reason:
+        raise ValueError("정본 수정 이유에 NUL 문자를 포함할 수 없습니다.")
+    normalized_reason = _sanitize_commit_reason(reason)
+    try:
+        normalized_reason.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"정본 수정 이유를 UTF-8로 인코딩할 수 없습니다 ({error})") from error
 
     previous: dict[str, bytes | None] = {}
     index_entries: list[tuple[str, str]] = []
+    canonical_titles: list[tuple[str, str]] = []
     files_to_write: dict[str, str] = {}
 
-    for name, content in files.items():
+    for name in sorted(files):
+        content = files[name]
         relative = PurePosixPath(name)
         if (
             not name.startswith(CANONICAL_PATH)
@@ -326,6 +370,7 @@ def commit_proposal(source_sha: str, proposal: str, *, root: Path | None = None)
         files_to_write[name] = content
         rel_from_knowledge = "canonical/" + name.removeprefix(CANONICAL_PATH)
         index_entries.append((rel_from_knowledge, title))
+        canonical_titles.append((name, title))
 
     index_path = _check_safe_path(INDEX_PATH, root)
     if index_path.exists():
@@ -363,8 +408,17 @@ def commit_proposal(source_sha: str, proposal: str, *, root: Path | None = None)
             _atomic_write_bytes(root / name, raw_bytes)
             written.append(name)
         run_git("add", "--", *paths)
+        staged_changed = {
+            path
+            for path in run_git(
+                "diff", "--cached", "--name-only", "--no-renames", "-z", "--", *paths
+            ).decode(errors="surrogateescape").split("\0")
+            if path
+        }
+        subject = _canonical_commit_subject(canonical_titles, staged_changed)
         run_git(
-            "commit", "--only", "-m", "정본 갱신",
+            "commit", "--only", "--cleanup=whitespace", "-m", subject,
+            "-m", normalized_reason,
             "-m", f"Source-Commit: {source_sha}", "--", *paths,
         )
     except Exception:
@@ -384,4 +438,4 @@ def commit_proposal(source_sha: str, proposal: str, *, root: Path | None = None)
         raise
 
     canonical_sha = run_git("rev-parse", "HEAD").decode().strip()
-    return canonical_sha, reason.strip()
+    return canonical_sha, normalized_reason
