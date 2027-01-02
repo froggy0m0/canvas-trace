@@ -19,14 +19,12 @@
   * **커밋:** 하나의 목적을 이루는 코드·지침·테스트·참고 문서 변경은 그 주된 목적의 타입을 따르며, 독립된 목적이 섞이면 커밋을 분리한다.
   * **PR 제목 타입:** 해당 PR의 주된 목적을 기준으로 정한다.
 
-## PR 초안 작성·검증
+## 메인 저장소 작업 절차
 
-이 저장소의 PR 초안을 작성·수정하거나 게시 전에 검증할 때는 [WORKFLOW.md](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md)의 아래 절을 따른다. 적용 범위는 이 저장소 PR의 문안 작성과 실제 변경 근거 대조로 한정한다.
+1. `main`에서 직접 작업하지 않는다. 작업 브랜치를 만들고 커밋마다 하나의 목적만 담는다. 메시지 본문은 [작업 커밋 메시지 작성 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#작업-커밋-메시지-작성-기준)을 따른다.
+2. 변경 후 `python3 -B -m unittest discover -s tests -v`와 `git diff --check`를 모두 실행해 통과를 확인한다.
+3. [공통 가독성·문체 가이드](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#공통-가독성문체-가이드), [PR 작성 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-작성-기준), [PR 본문 템플릿](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-본문-템플릿)에 따라 문안을 작성한다. 작업 브랜치를 Git으로 푸시한 뒤 기존 Draft PR은 `gh pr edit`로 갱신하고, 없으면 `gh pr create --draft`로 게시한다. 갱신에 실패하면 `gh api -X PATCH repos/OWNER/REPO/pulls/번호`로 수정한다.
+4. 게시된 최신 PR 제목·본문 원문 전체를 작업·대상 브랜치의 커밋과 실제 변경에 대조해 독립 교차검토한다. [검증 및 교차검토 판정 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#검증-및-교차검토-판정-기준)의 PR 차단 항목을 적용한다. 검토 후 코드나 PR 제목·본문이 바뀌면 최신 원문 전체를 다시 검토한다.
+5. 최종 교차검토가 통과하면 [PR 교차검토와 병합](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-교차검토와-병합)의 웹 squash 병합용 인덱스 요약 형식으로 보고한다.
 
-- **작성 기준:** [공통 가독성·문체 가이드](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#공통-가독성문체-가이드), [PR 작성 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-작성-기준), [PR 본문 템플릿](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-본문-템플릿)
-- **검증 기준:** [PR 교차검토와 병합](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#pr-교차검토와-병합)의 실행 절차에 따라 PR 제목과 본문 원문 전체를 실제 변경과 대조하고, [검증 및 교차검토 판정 기준](skills/setup-canvas-trace/assets/canvas-trace/WORKFLOW.md#검증-및-교차검토-판정-기준)의 PR 교차검토 전용 차단 항목을 확인한다.
-
-**우선순위**
-
-- **제목 타입:** 커밋·PR·squash 제목 타입은 위 「커밋·PR 타입 기준」을 따른다.
-- **본문·문안:** 외부 범용 PR 템플릿보다 이 저장소 기준을 우선한다.
+메인 저장소에서는 작업 캔버스(`REASONS` 포함), 정본·용어집 절차, 대상 저장소 자동화 스크립트(`push_work.py`, `open_pr.py`, `record_review.py`), Check Run 기록을 적용하지 않는다.
